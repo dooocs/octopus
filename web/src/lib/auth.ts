@@ -34,11 +34,7 @@ function toAuthUser(session: Session): AuthUser {
 }
 
 function isAllowed(session: Session) {
-  if (ALLOWED_SUPABASE_USER_ID) {
-    return session.user.id === ALLOWED_SUPABASE_USER_ID
-  }
-
-  return readGithubLogin(session) === ALLOWED_GITHUB_LOGIN
+  return session.user.id.toLowerCase() === ALLOWED_SUPABASE_USER_ID.toLowerCase()
 }
 
 function clearStaleAuthStorage() {
@@ -156,7 +152,6 @@ export function useAuth() {
     () => ({
       ...state,
       allowedGithubLogin: ALLOWED_GITHUB_LOGIN,
-      hasStableUserIdGate: Boolean(ALLOWED_SUPABASE_USER_ID),
       loginWithGithub,
       logout
     }),

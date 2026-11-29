@@ -5,7 +5,6 @@ type LoginScreenProps = {
   busy: boolean
   error: string
   allowedGithubLogin: string
-  hasStableUserIdGate: boolean
   onLogin: () => void
 }
 
@@ -13,7 +12,6 @@ export default function LoginScreen({
   busy,
   error,
   allowedGithubLogin,
-  hasStableUserIdGate,
   onLogin
 }: LoginScreenProps) {
   return (
@@ -30,7 +28,7 @@ export default function LoginScreen({
             <ShieldAlert size={18} aria-hidden="true" />
             <div>
               <strong>缺少 Supabase 环境变量</strong>
-              <span>请在 Vercel 或本地 `.env.local` 配置 URL 和 publishable key。</span>
+              <span>请配置 Supabase URL、公开 API key 和授权用户 UUID。</span>
             </div>
           </div>
         ) : (
@@ -41,8 +39,7 @@ export default function LoginScreen({
               <LogIn size={16} aria-hidden="true" />
             </button>
             <div className="login-footnote">
-              当前仅允许 @{allowedGithubLogin} 登录
-              {hasStableUserIdGate ? '，并已启用 Supabase 用户 ID 校验。' : '。'}
+              当前仅允许 @{allowedGithubLogin} 登录（按 Supabase 用户 ID 校验）。
             </div>
           </>
         )}

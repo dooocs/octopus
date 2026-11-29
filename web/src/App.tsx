@@ -21,7 +21,6 @@ export default function App() {
         busy={auth.busy}
         error={auth.error}
         allowedGithubLogin={auth.allowedGithubLogin}
-        hasStableUserIdGate={auth.hasStableUserIdGate}
         onLogin={auth.loginWithGithub}
       />
     )

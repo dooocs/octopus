@@ -36,8 +36,8 @@ jobs:
       SOURCES: product_hunt,show_hn,devhunt,uneed,microlaunch,trustmrr,reddit_r_localllama
       WRITE: ${{ github.event_name == 'schedule' || inputs.write }}
 
-      SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
-      SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+      SUPABASE_URL: ${{ secrets.ALIYUN_SUPABASE_URL }}
+      SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.ALIYUN_SUPABASE_SERVICE_ROLE_KEY }}
 
       OCTOPUS_RDS_HOST: ${{ secrets.OCTOPUS_RDS_HOST }}
       OCTOPUS_RDS_PORT: ${{ secrets.OCTOPUS_RDS_PORT }}
