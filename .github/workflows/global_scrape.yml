@@ -7,8 +7,12 @@ on:
         description: "Snapshot date, e.g. 2026-06-07. Empty means today."
         required: false
         default: ""
-      write_rds:
-        description: "Write fetched rows to Aliyun RDS raw_items."
+      only:
+        description: "Optional comma-separated sub_source_type values to test."
+        required: false
+        type: string
+      write_supabase:
+        description: "Write fetched rows to Supabase observations."
         required: false
         type: boolean
         default: true
@@ -27,15 +31,6 @@ jobs:
       SUPABASE_URL: ${{ secrets.ALIYUN_SUPABASE_URL }}
       SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.ALIYUN_SUPABASE_SERVICE_ROLE_KEY }}
 
-      OCTOPUS_RDS_HOST: ${{ secrets.OCTOPUS_RDS_HOST }}
-      OCTOPUS_RDS_PORT: ${{ secrets.OCTOPUS_RDS_PORT }}
-      OCTOPUS_RDS_USER: ${{ secrets.OCTOPUS_RDS_USER }}
-      OCTOPUS_RDS_PASSWORD: ${{ secrets.OCTOPUS_RDS_PASSWORD }}
-      OCTOPUS_RDS_DATABASE: ${{ secrets.OCTOPUS_RDS_DATABASE }}
-      OCTOPUS_RDS_CHARSET: ${{ secrets.OCTOPUS_RDS_CHARSET }}
-      OCTOPUS_RDS_CONNECT_TIMEOUT: ${{ secrets.OCTOPUS_RDS_CONNECT_TIMEOUT }}
-      OCTOPUS_RDS_SSL_CA: ${{ secrets.OCTOPUS_RDS_SSL_CA }}
-
       GH_MODELS_TOKEN: ${{ secrets.GH_MODELS_TOKEN }}
       KIMI_API_KEY: ${{ secrets.KIMI_API_KEY }}
       OSS_ACCESS_KEY_ID: ${{ secrets.OSS_ACCESS_KEY_ID }}
@@ -43,8 +38,9 @@ jobs:
       TWITTERAPI_IO_KEY: ${{ secrets.TWITTERAPI_IO_KEY }}
       PRODUCTHUNT_TOKEN: ${{ secrets.PRODUCTHUNT_TOKEN }}
 
+      ONLY: ${{ inputs.only }}
       SNAPSHOT_DATE: ${{ inputs.snapshot_date }}
-      WRITE_RDS: ${{ inputs.write_rds }}
+      WRITE_SUPABASE: ${{ inputs.write_supabase }}
       FAIL_ON_ERROR: ${{ inputs.fail_on_error }}
 
     steps:
@@ -60,46 +56,15 @@ jobs:
       - name: Install dependencies
         run: python -m pip install .
 
-      - name: Remove legacy runtime input
-        run: |
-          python - <<'PY'
-          from scripts.octp_supabase import SupabaseRestClient
-
-          client = SupabaseRestClient.from_env()
-          rows = client.fetch_config_rows()
-          with_runtime = [
-              row
-              for row in rows
-              if isinstance(row.get("input"), dict) and "runtime" in row["input"]
-          ]
-          print(f"configs_with_runtime_before={len(with_runtime)}")
-          for row in with_runtime:
-              input_value = dict(row["input"])
-              input_value.pop("runtime", None)
-              client.update_scraper_config_input(
-                  str(row["id"]),
-                  input_value=input_value,
-                  input_schema_version=int(row.get("input_schema_version") or 1),
-              )
-          rows_after = client.fetch_config_rows()
-          remaining = [
-              row
-              for row in rows_after
-              if isinstance(row.get("input"), dict) and "runtime" in row["input"]
-          ]
-          print(f"configs_with_runtime_after={len(remaining)}")
-          if remaining:
-              raise SystemExit("legacy runtime input cleanup failed")
-          PY
-
       - name: Run global scrape
         run: |
           ARGS=(--continue-on-error --output outputs/global_scrape/raw_items.jsonl)
+          if [[ -n "$ONLY" ]]; then ARGS+=(--only "$ONLY"); fi
           if [ -n "$SNAPSHOT_DATE" ]; then
             ARGS+=(--date "$SNAPSHOT_DATE")
           fi
-          if [ "$WRITE_RDS" = "true" ]; then
-            ARGS+=(--write-rds)
+          if [ "$WRITE_SUPABASE" = "true" ]; then
+            ARGS+=(--write-supabase)
           fi
           if [ "$FAIL_ON_ERROR" = "true" ]; then
             ARGS+=(--fail-on-error)
@@ -107,7 +72,7 @@ jobs:
           python -m scripts.global_scrape "${ARGS[@]}"
 
       - name: Refresh Supabase raw_items snapshot
-        if: ${{ inputs.write_rds }}
+        if: ${{ inputs.write_supabase }}
         run: |
           ARGS=()
           if [ -n "$SNAPSHOT_DATE" ]; then

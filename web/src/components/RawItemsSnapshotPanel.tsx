@@ -1,7 +1,6 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import {
   AlertCircle,
-  CalendarDays,
   Database,
   ExternalLink,
   FileText,
@@ -11,7 +10,7 @@ import {
   X
 } from 'lucide-react'
 import type { JsonValue, RawItemSnapshotRow } from '../types'
-import { listRawItemSnapshotRows } from '../lib/rawItemsSnapshot'
+import { listObservations } from '../lib/rawItemsSnapshot'
 
 type ItemTypeSummary = {
   itemType: string
@@ -55,6 +54,7 @@ function formatJson(value: JsonValue | null | undefined) {
 function itemMatchesQuery(row: RawItemSnapshotRow, query: string) {
   if (!query) return true
   const haystack = [
+    row.id,
     row.title,
     row.url,
     row.author_id,
@@ -85,13 +85,6 @@ function summarizeItemTypes(rows: RawItemSnapshotRow[]) {
   })
 }
 
-function snapshotDateLabel(rows: RawItemSnapshotRow[]) {
-  const dates = Array.from(new Set(rows.map((row) => row.snapshot_date).filter(Boolean))).sort().reverse()
-  if (dates.length === 0) return '-'
-  if (dates.length === 1) return formatDate(dates[0])
-  return `${formatDate(dates[0])} +${dates.length - 1}`
-}
-
 export default function RawItemsSnapshotPanel() {
   const [rows, setRows] = useState<RawItemSnapshotRow[]>([])
   const [selectedItemType, setSelectedItemType] = useState(ALL_TYPES)
@@ -100,32 +93,43 @@ export default function RawItemsSnapshotPanel() {
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
 
-  const loadRows = useCallback(async () => {
-    setLoading(true)
-    setError('')
-    try {
-      const data = await listRawItemSnapshotRows()
-      setRows(data)
-      setSelectedItemType((current) => {
-        if (current === ALL_TYPES) return current
-        return data.some((row) => row.item_type === current) ? current : ALL_TYPES
-      })
-    } catch (loadError) {
-      setError(loadError instanceof Error ? loadError.message : String(loadError))
-    } finally {
-      setLoading(false)
-    }
-  }, [])
+  const [requestedDate, setRequestedDate] = useState('')
+  const [displayDate, setDisplayDate] = useState('')
+  const [source, setSource] = useState('')
+  const [refresh, setRefresh] = useState(0)
 
   useEffect(() => {
-    void loadRows()
-  }, [loadRows])
+    const controller = new AbortController()
+    setLoading(true)
+    setError('')
+    setRows([])
+    setSelectedRow(null)
+    async function load() {
+      try {
+        const result = await listObservations(requestedDate, controller.signal)
+        if (controller.signal.aborted) return
+        setRows(result.rows)
+        setDisplayDate(result.date)
+        setSource((current) => result.rows.some((r) => r.sub_source_type === current) ? current : '')
+        setSelectedItemType((current) => result.rows.some((r) => r.item_type === current) ? current : ALL_TYPES)
+      } catch (cause) {
+        if (controller.signal.aborted) return
+        setError(cause && typeof cause === 'object' && 'message' in cause ? String(cause.message) : String(cause))
+      } finally {
+        if (!controller.signal.aborted) setLoading(false)
+      }
+    }
+    void load()
+    return () => controller.abort()
+  }, [requestedDate, refresh])
 
-  const itemTypeSummaries = useMemo(() => summarizeItemTypes(rows), [rows])
+  const sources = useMemo(() => [...new Set(rows.map((row) => row.sub_source_type))].sort(), [rows])
+  const sourceRows = useMemo(() => rows.filter((row) => !source || row.sub_source_type === source), [rows, source])
+  const itemTypeSummaries = useMemo(() => summarizeItemTypes(sourceRows), [sourceRows])
   const normalizedQuery = query.trim().toLowerCase()
 
   const visibleRows = useMemo(() => {
-    return rows
+    return sourceRows
       .filter((row) => selectedItemType === ALL_TYPES || row.item_type === selectedItemType)
       .filter((row) => itemMatchesQuery(row, normalizedQuery))
       .sort((left, right) => {
@@ -133,21 +137,15 @@ export default function RawItemsSnapshotPanel() {
         if (sourceCompare !== 0) return sourceCompare
         return (right.updated_date || '').localeCompare(left.updated_date || '')
       })
-  }, [normalizedQuery, rows, selectedItemType])
-
-  const selectedTypeCount =
-    selectedItemType === ALL_TYPES
-      ? rows.length
-      : itemTypeSummaries.find((summary) => summary.itemType === selectedItemType)?.count || 0
+  }, [normalizedQuery, sourceRows, selectedItemType])
 
   return (
     <section className="snapshot-panel" aria-labelledby="snapshot-title">
       <div className="section-head">
         <div>
-          <div className="eyebrow">Raw Items Snapshot</div>
-          <h2 id="snapshot-title">快照内容</h2>
+          <h2 id="snapshot-title">采集记录</h2>
         </div>
-        <button className="secondary-button" type="button" onClick={() => void loadRows()}>
+        <button className="secondary-button" type="button" onClick={() => setRefresh((n) => n + 1)}>
           <RefreshCw size={16} aria-hidden="true" />
           <span>刷新</span>
         </button>
@@ -165,23 +163,22 @@ export default function RawItemsSnapshotPanel() {
           <Search size={16} aria-hidden="true" />
           <input
             value={query}
-            placeholder="搜索标题、URL、来源、作者或正文"
+            placeholder="搜索 ID、标题、URL、作者或正文"
             onChange={(event) => setQuery(event.target.value)}
           />
         </div>
-        <div className="snapshot-summary-strip" aria-label="快照统计">
-          <div>
-            <span>{rows.length}</span>
-            <small>总条目</small>
-          </div>
-          <div>
-            <span>{selectedTypeCount}</span>
-            <small>当前分类</small>
-          </div>
-          <div>
-            <span>{snapshotDateLabel(rows)}</span>
-            <small>快照日期</small>
-          </div>
+        <div className="observation-filters">
+          <label className="field"><span>采集日期</span>
+            <input type="date" value={requestedDate || displayDate}
+              onChange={(event) => setRequestedDate(event.target.value)} />
+          </label>
+          <label className="field"><span id="observation-source-label">来源</span>
+            <select aria-labelledby="observation-source-label" value={source}
+              onChange={(event) => { setSource(event.target.value); setSelectedItemType(ALL_TYPES) }}>
+              <option value="">全部来源</option>
+              {sources.map((name) => <option key={name} value={name}>{name}</option>)}
+            </select>
+          </label>
         </div>
       </div>
 
@@ -190,18 +187,18 @@ export default function RawItemsSnapshotPanel() {
           {loading ? (
             <div className="empty-state">
               <RefreshCw className="spin" size={26} aria-hidden="true" />
-              <span>加载快照内容中...</span>
+              <span>加载采集记录中...</span>
             </div>
-          ) : visibleRows.length === 0 ? (
+          ) : error ? null : visibleRows.length === 0 ? (
             <div className="empty-state">
               <FileText size={28} aria-hidden="true" />
-              <span>{rows.length === 0 ? '暂无快照内容。' : '没有匹配的快照内容。'}</span>
+              <span>{rows.length === 0 ? '当天没有采集记录。' : '没有匹配的采集记录。'}</span>
             </div>
           ) : (
             visibleRows.map((row) => (
               <button
                 className="snapshot-row"
-                key={row.id}
+                key={JSON.stringify([row.snapshot_date, row.sub_source_type, row.id])}
                 type="button"
                 onClick={() => setSelectedRow(row)}
               >
@@ -228,7 +225,7 @@ export default function RawItemsSnapshotPanel() {
           )}
         </div>
 
-        <aside className="snapshot-rail" aria-label="快照分类">
+        <aside className="snapshot-rail" aria-label="采集记录分类">
           <div className="date-rail-head">
             <Tag size={16} aria-hidden="true" />
             <strong>分类</strong>
@@ -240,7 +237,7 @@ export default function RawItemsSnapshotPanel() {
               onClick={() => setSelectedItemType(ALL_TYPES)}
             >
               <span>全部</span>
-              <small>{rows.length} 条</small>
+              <small>{sourceRows.length} 条</small>
             </button>
             {itemTypeSummaries.map((summary) => (
               <button
@@ -271,7 +268,7 @@ export default function RawItemsSnapshotPanel() {
                 <div className="eyebrow">Raw Item</div>
                 <h2 id="snapshot-detail-title">{selectedRow.title}</h2>
               </div>
-              <button className="icon-button" type="button" aria-label="关闭快照详情" onClick={() => setSelectedRow(null)}>
+              <button className="icon-button" type="button" aria-label="关闭采集详情" onClick={() => setSelectedRow(null)}>
                 <X size={17} aria-hidden="true" />
               </button>
             </header>
@@ -281,7 +278,7 @@ export default function RawItemsSnapshotPanel() {
                 <span>{selectedRow.item_type}</span>
                 <span>{selectedRow.source_type}</span>
                 <span>{selectedRow.sub_source_type}</span>
-                <span>快照 {formatDate(selectedRow.snapshot_date)}</span>
+                <span>采集日期 {formatDate(selectedRow.snapshot_date)}</span>
                 <span>创建 {formatTime(selectedRow.created_date)}</span>
                 <span>更新 {formatTime(selectedRow.updated_date)}</span>
                 {selectedRow.source_published_date ? (

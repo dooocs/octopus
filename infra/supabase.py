@@ -6,6 +6,8 @@ from typing import Any, Iterable
 
 from infra.gateways.http_transport import http_delete, http_get, http_patch, http_post
 
+OCTOPUS_SUPABASE_URL = "https://spb-bp1i9c0v2h0d8a82.supabase.opentrust.net"
+
 CONFIG_TABLE = "octp_scraper_configs"
 LOG_TABLE = "octp_scraper_logs"
 RUN_TABLE = "octp_scrape_runs"
@@ -50,6 +52,8 @@ def runtime_config_from_row(row: dict[str, Any]) -> dict[str, Any]:
     if missing:
         raise ValueError(f"scraper config row is missing required fields: {', '.join(missing)}")
 
+    input_value = _json_object(row.get("input"), field_name="input")
+    input_value.pop("runtime", None)  # Older configs stored runtime settings alongside source input.
     return {
         "id": row.get("id"),
         "scraper": str(scraper),
@@ -60,7 +64,7 @@ def runtime_config_from_row(row: dict[str, Any]) -> dict[str, Any]:
         "sub_source_type": str(sub_source_type),
         "item_type": str(item_type),
         "input_schema_version": int(row.get("input_schema_version") or 1),
-        "input": _json_object(row.get("input"), field_name="input"),
+        "input": input_value,
     }
 
 
@@ -90,10 +94,10 @@ class SupabaseRestClient:
 
     @classmethod
     def from_env(cls) -> "SupabaseRestClient":
-        return cls(
-            os.getenv("SUPABASE_URL", ""),
-            os.getenv("SUPABASE_SERVICE_ROLE_KEY", ""),
-        )
+        url = _clean_base_url(os.getenv("SUPABASE_URL", ""))
+        if url != OCTOPUS_SUPABASE_URL:
+            raise ValueError("SUPABASE_URL must point to the consolidated Octopus Supabase project")
+        return cls(url, os.getenv("SUPABASE_SERVICE_ROLE_KEY", ""))
 
     @property
     def headers(self) -> dict[str, str]:
@@ -105,6 +109,11 @@ class SupabaseRestClient:
 
     def _table_url(self, table_name: str) -> str:
         return f"{self.url}/rest/v1/{table_name}"
+
+    def rpc(self, name: str, params: dict[str, Any]) -> Any:
+        response = http_post(self._table_url(f"rpc/{name}"), headers=self.headers, json=params, timeout=120)
+        response.raise_for_status()
+        return response.json()
 
     def fetch_enabled_config_rows(self) -> list[dict[str, Any]]:
         response = http_get(
@@ -300,15 +309,17 @@ class SupabaseTable:
         data = response.json()
         return data[0] if isinstance(data, list) and data else {}
 
-    def update(self, filters: dict[str, str], payload: dict[str, Any]) -> None:
+    def update(self, filters: dict[str, str], payload: dict[str, Any], *, require_match: bool = False) -> None:
         response = http_patch(
             self.url,
-            headers={**self.client.headers, "Prefer": "return=minimal"},
-            params=filters,
+            headers={**self.client.headers, "Prefer": "return=representation" if require_match else "return=minimal"},
+            params={**filters, "select": "id"} if require_match else filters,
             json=payload,
             timeout=30,
         )
         response.raise_for_status()
+        if require_match and not response.json():
+            raise RuntimeError(f"No matching version in {self.name}")
 
     def delete(self, filters: dict[str, str]) -> None:
         if not filters:

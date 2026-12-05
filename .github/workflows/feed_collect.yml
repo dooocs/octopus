@@ -12,8 +12,8 @@ on:
     - cron: "0 22,23,0-17 * * *" # UTC; 06:00–01:00 Asia/Shanghai
   workflow_dispatch:
     inputs:
-      write_rds:
-        description: "Write fetched rows to Aliyun RDS raw_items (and move the cursor). Off = dry run: JSONL artifact only."
+      write_supabase:
+        description: "Write fetched rows to Supabase observations (and move the cursor). Off = dry run: JSONL artifact only."
         required: false
         type: boolean
         default: true
@@ -37,15 +37,6 @@ jobs:
       SUPABASE_URL: ${{ secrets.ALIYUN_SUPABASE_URL }}
       SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.ALIYUN_SUPABASE_SERVICE_ROLE_KEY }}
 
-      OCTOPUS_RDS_HOST: ${{ secrets.OCTOPUS_RDS_HOST }}
-      OCTOPUS_RDS_PORT: ${{ secrets.OCTOPUS_RDS_PORT }}
-      OCTOPUS_RDS_USER: ${{ secrets.OCTOPUS_RDS_USER }}
-      OCTOPUS_RDS_PASSWORD: ${{ secrets.OCTOPUS_RDS_PASSWORD }}
-      OCTOPUS_RDS_DATABASE: ${{ secrets.OCTOPUS_RDS_DATABASE }}
-      OCTOPUS_RDS_CHARSET: ${{ secrets.OCTOPUS_RDS_CHARSET }}
-      OCTOPUS_RDS_CONNECT_TIMEOUT: ${{ secrets.OCTOPUS_RDS_CONNECT_TIMEOUT }}
-      OCTOPUS_RDS_SSL_CA: ${{ secrets.OCTOPUS_RDS_SSL_CA }}
-
       OSS_ACCESS_KEY_ID: ${{ secrets.OSS_ACCESS_KEY_ID }}
       OSS_ACCESS_KEY_SECRET: ${{ secrets.OSS_ACCESS_KEY_SECRET }}
       TWITTERAPI_IO_KEY: ${{ secrets.TWITTERAPI_IO_KEY }}
@@ -67,8 +58,8 @@ jobs:
       - name: Collect the feed window
         run: |
           args=(--only x_feed_accounts --fail-on-error --output outputs/feed/raw_items.jsonl)
-          if [[ "${{ github.event_name }}" == "schedule" || "${{ inputs.write_rds }}" == "true" ]]; then
-            args+=(--write-rds)
+          if [[ "${{ github.event_name }}" == "schedule" || "${{ inputs.write_supabase }}" == "true" ]]; then
+            args+=(--write-supabase)
           fi
           if [[ "${{ inputs.include_disabled }}" == "true" ]]; then
             args+=(--include-disabled)
@@ -78,9 +69,9 @@ jobs:
           grep -E 'twitter_feed (window|media)' collect.log | head -4 | sed 's/^ */::notice::/' || true
 
       - name: Process the feed (translation)
-        # Reads the last 24 hours of raw_items, so a failed hour is repaired by
+        # Reads the last 24 hours of observations, so a failed hour is repaired by
         # the next run. A no-op while the feed_digest pipeline is disabled.
-        if: github.event_name == 'schedule' || inputs.write_rds
+        if: github.event_name == 'schedule' || inputs.write_supabase
         run: |
           if [[ "${{ inputs.include_disabled }}" == "true" ]]; then
             python -m scripts.run_pipeline feed_digest --include-disabled
@@ -92,7 +83,7 @@ jobs:
         # Feed Deploy in ahaIndex2 rebuilds and uploads only /feed. Without
         # GH_PAT (a token that may dispatch to ahaIndex2) its hourly schedule
         # still publishes, a little later.
-        if: github.event_name == 'schedule' || inputs.write_rds
+        if: github.event_name == 'schedule' || inputs.write_supabase
         env:
           GH_PAT: ${{ secrets.GH_PAT }}
         run: |

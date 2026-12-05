@@ -1266,43 +1266,16 @@ button:disabled {
   margin: 0;
 }
 
-.snapshot-summary-strip {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(88px, 1fr));
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
-  overflow: hidden;
-  background: var(--surface);
+.observation-filters {
+  display: flex;
+  align-items: flex-end;
+  flex-wrap: wrap;
+  gap: 10px;
 }
 
-.snapshot-summary-strip div {
-  min-height: 46px;
-  padding: 7px 10px;
-  border-right: 1px solid var(--border);
-}
-
-.snapshot-summary-strip div:last-child {
-  border-right: 0;
-}
-
-.snapshot-summary-strip span,
-.snapshot-summary-strip small {
-  display: block;
-}
-
-.snapshot-summary-strip span {
-  max-width: 120px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-size: 14px;
-  font-weight: 800;
-}
-
-.snapshot-summary-strip small {
-  margin-top: 2px;
-  color: var(--muted);
-  font-size: 11px;
+.observation-filters .field {
+  margin: 0;
+  max-width: 100%;
 }
 
 .snapshot-layout {
@@ -1829,8 +1802,7 @@ button:disabled {
     flex-direction: column;
   }
 
-  .stat-strip,
-  .snapshot-summary-strip {
+  .stat-strip {
     width: 100%;
     grid-template-columns: repeat(3, 1fr);
   }
@@ -1864,10 +1836,6 @@ button:disabled {
 
   .snapshot-toolbar {
     grid-template-columns: 1fr;
-  }
-
-  .snapshot-summary-strip span {
-    max-width: 100%;
   }
 
   .logs-layout,

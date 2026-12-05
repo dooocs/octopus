@@ -1,9 +1,9 @@
-"""One-off maintenance for the 动态 feed's raw_items (Feed Media Backfill workflow).
+"""One-off maintenance for the 动态 feed's latest observations (Feed Media Backfill workflow).
 
 1. Videos: rows of the last --days whose videos/GIFs only have a cover are
    looked up again on twitterapi.io (by tweet id, 50 per request) and their
    media is archived afresh, mp4 included (crawler.sources.twitter_feed).
-2. X URLs: every feed row (any date) loses its X CDN URLs
+2. X URLs: the latest observation of each feed URL (any date) loses its X CDN URLs
    (media[].source_url, extra.avatar_source_url); media that never reached
    OSS is dropped.
 
@@ -49,7 +49,7 @@ def tweet_id(row: dict) -> str:
 
 def main() -> None:
     load_dotenv()
-    parser = argparse.ArgumentParser(description="Archive feed videos and strip X URLs from raw_items")
+    parser = argparse.ArgumentParser(description="Archive feed videos and strip X URLs from the latest feed observations")
     parser.add_argument("--days", type=int, default=3, help="Look up videos of rows published in the last N days")
     parser.add_argument("--dry-run", action="store_true")
     parser.add_argument("--inspect", action="store_true", help="Print one looked-up tweet's media JSON")
@@ -94,7 +94,10 @@ def main() -> None:
             if strip_x_sources(context, extra) or row.pop("_changed", False):
                 changed += 1
                 if not args.dry_run:
-                    dao.raw_items.update_context_and_extra(row["id"], context, extra)
+                    dao.raw_items.update_context_and_extra(
+                        row["id"], context, extra, sub_source_type=row["sub_source_type"],
+                        snapshot_date=row["snapshot_date"], updated_date=row["updated_date"],
+                    )
         verb = "would update" if args.dry_run else "updated"
         print(f"{verb} {changed} rows ({refetched} with re-archived media)")
 

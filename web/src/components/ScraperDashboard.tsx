@@ -212,7 +212,7 @@ export default function ScraperDashboard({ authUser, onLogout }: ScraperDashboar
   )
 
   const topbarCopy = useMemo(() => {
-    if (activeView === 'snapshots') return { eyebrow: 'Raw Items Snapshot', title: '快照内容' }
+    if (activeView === 'snapshots') return { eyebrow: 'Observations', title: '采集记录' }
     if (activeView === 'pipelines') return { eyebrow: 'Processing Pipelines', title: '加工流程' }
     if (activeView === 'logs') return { eyebrow: 'Scraper Logs', title: '运行日志' }
     if (activeView === 'effective') return { eyebrow: 'Enabled Now', title: '当前生效的抓取配置' }
@@ -316,7 +316,7 @@ export default function ScraperDashboard({ authUser, onLogout }: ScraperDashboar
             onClick={() => setActiveView('snapshots')}
           >
             <Database size={16} aria-hidden="true" />
-            <span>快照内容</span>
+            <span>采集记录</span>
             <em>Raw</em>
           </button>
           <button

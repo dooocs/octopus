@@ -24,7 +24,7 @@ def main() -> None:
     args = parser.parse_args()
 
     supabase = SupabaseRestClient.from_env()
-    with OctopusDao.from_env() as dao:
+    with OctopusDao(supabase) as dao:
         deps = Deps(
             raw_items=dao.raw_items,
             table=lambda name: SupabaseTable(supabase, name),

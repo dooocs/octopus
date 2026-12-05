@@ -1,6 +1,6 @@
 -- Octopus frontend snapshot table for Supabase/Postgres.
 -- This table is overwritten by the Global Scrape Action with one snapshot_date
--- of Aliyun RDS raw_items data for frontend testing.
+-- of collected observations for frontend testing.
 
 create table if not exists public.octp_snapshot_raw_items (
   id text primary key,

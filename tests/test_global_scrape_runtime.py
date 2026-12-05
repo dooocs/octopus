@@ -63,13 +63,16 @@ class RuntimeTest(unittest.TestCase):
             ran.append(config["sub_source_type"])
             return ScrapeTaskResult(rows=[], items_discovered=0, items_filtered=0, items_enriched=0, state={"feed_cursor": "c"})
 
-        class FakeRds:
+        class FakeSupabaseOutput:
+            def __init__(self, client):
+                pass
+
             def write(self, rows):
                 return len(rows)
 
         with patch.object(global_scrape.SupabaseRestClient, "from_env", return_value=client), \
                 patch.object(global_scrape, "run_config", side_effect=fake_run_config), \
-                patch.object(global_scrape, "RdsOutput", FakeRds):
+                patch.object(global_scrape, "SupabaseOutput", FakeSupabaseOutput):
             code = global_scrape.run_global_scrape(_args(**overrides))
         return code, ran
 
@@ -87,11 +90,11 @@ class RuntimeTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "needs --only"):
             self._run(FakeClient([]), include_disabled=True)
 
-    def test_state_only_advances_when_rows_reach_rds(self) -> None:
+    def test_state_only_advances_when_rows_reach_supabase(self) -> None:
         client = FakeClient([_row("x_feed_accounts", True)])
         self._run(client, only="x_feed_accounts")
         self.assertEqual(client.states, [], "a JSONL-only run must not move the cursor")
-        self._run(client, only="x_feed_accounts", write_rds=True)
+        self._run(client, only="x_feed_accounts", write_supabase=True)
         self.assertEqual(client.states[0]["state"], {"feed_cursor": "c"})
 
 

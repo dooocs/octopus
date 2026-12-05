@@ -1,3 +1,4 @@
+-- Legacy MySQL schema, retained for historical exports. New deployments use the Supabase observation migration.
 -- Octopus final output table for Aliyun RDS MySQL 8.0.
 -- This table stores successful crawler output items only.
 

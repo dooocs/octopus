@@ -1,11 +1,26 @@
 from __future__ import annotations
 
 import unittest
+from unittest.mock import patch
 
-from infra.supabase import runtime_config_from_row, split_supported_configs
+from infra.supabase import (
+    OCTOPUS_SUPABASE_URL,
+    SupabaseRestClient,
+    runtime_config_from_row,
+    split_supported_configs,
+)
 
 
 class OctpSupabaseConfigTest(unittest.TestCase):
+    def test_runtime_requires_the_consolidated_project(self) -> None:
+        with (
+            patch.dict("os.environ", {"SUPABASE_URL": "https://other.example", "SUPABASE_SERVICE_ROLE_KEY": "fixture"}),
+            self.assertRaisesRegex(ValueError, "consolidated"),
+        ):
+            SupabaseRestClient.from_env()
+        with patch.dict("os.environ", {"SUPABASE_URL": OCTOPUS_SUPABASE_URL + "/", "SUPABASE_SERVICE_ROLE_KEY": "fixture"}):
+            self.assertEqual(SupabaseRestClient.from_env().url, OCTOPUS_SUPABASE_URL)
+
     def test_runtime_config_from_row_maps_new_admin_fields(self) -> None:
         row = {
             "id": "11111111-1111-1111-1111-111111111111",
@@ -47,6 +62,13 @@ class OctpSupabaseConfigTest(unittest.TestCase):
         )
 
         self.assertEqual(config["input"]["fetch"], {"max_items": 5})
+
+    def test_old_runtime_settings_are_ignored_without_mutating_admin_config(self) -> None:
+        row = {"name": "Feed", "scraper": "rss", "source_type": "site", "sub_source_type": "feed",
+               "item_type": "article", "input": {"source": {}, "fetch": {}, "filters": {}, "enrich": [], "runtime": {}}}
+        config = runtime_config_from_row(row)
+        self.assertNotIn("runtime", config["input"])
+        self.assertIn("runtime", row["input"])
 
     def test_split_supported_configs_keeps_unsupported_separate(self) -> None:
         configs = [

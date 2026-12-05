@@ -11,27 +11,29 @@ explicitly says otherwise.
 - `crawler/sources/`: source-specific adapter implementations. Keep
   source-specific request, parsing, enrichment, selection, and normalization
   logic here.
-- `crawler/outputs/`: output targets such as JSONL and RDS.
+- `crawler/outputs/`: output targets such as JSONL and Supabase.
 - `crawler/runtime/`: managed scrape orchestration and output selection.
-- `infra/dao/`: Aliyun RDS MySQL access. Use `OctopusDao` as the business-code
+- `infra/dao/`: Supabase observation access. Use `OctopusDao` as the business-code
   entry point instead of importing table-specific DAO classes directly.
 - `infra/supabase.py`: Supabase access for Octopus admin config and log tables.
 - `scripts/global_scrape.py`: thin CLI wrapper for the managed runtime.
-- `sql/`: raw item and Octopus admin table migrations.
+- `supabase/migrations/`: Supabase observation storage and access policies.
+- `sql/`: existing Octopus admin tables and historical schemas.
 - `web/`: React + Vite admin UI for scraper config and run management.
 - `tests/`: Python unit tests for models, DAO mapping, scripts, and Supabase
   helpers.
 
 ## Core Contracts
 
-- The stable downstream output boundary is `raw_items`.
+- Managed crawls write the raw item contract to `octp_raw_item_observations`.
+  Consumers read it through `octp_read_observations`.
 - `content` is the primary text field for downstream indexing, summarization,
   and vectorization.
 - `context_content` is structured JSON for supporting context such as comments,
   README details, discussion URLs, product metadata, quoted posts, or thread
   summaries.
 - Crawler internals such as retries, request logs, temporary payloads, and
-  debug traces should not be added to `raw_items`. Put orchestration or
+  debug traces should not be added to observations. Put orchestration or
   observability state in separate run/task/log tables.
 - Managed scraper configuration is read from Supabase
   `octp_scraper_configs`; do not add committed production config files unless
@@ -47,16 +49,16 @@ python3 -m venv .venv
 pip install .
 ```
 
-Run the managed scrape path without RDS writes:
+Run the managed scrape path without raw observation writes:
 
 ```bash
 python -m scripts.global_scrape --continue-on-error
 ```
 
-Run it with Aliyun RDS writes:
+Run it with Supabase observation writes:
 
 ```bash
-python -m scripts.global_scrape --continue-on-error --write-rds
+python -m scripts.global_scrape --continue-on-error --write-supabase
 ```
 
 Run verification:
@@ -88,8 +90,8 @@ npm run build
 - Use `.env.example` and `web/.env.example` as templates.
 - Never commit real API keys, Supabase service-role keys, RDS credentials,
   provider tokens, OSS credentials, or OAuth secrets.
-- Backend and Actions code may use `SUPABASE_SERVICE_ROLE_KEY` and RDS
-  credentials.
+- Backend and Actions code may use `SUPABASE_SERVICE_ROLE_KEY`. Only the
+  historical importer uses a read-only legacy database account.
 - Frontend code under `web/` must only use publishable Supabase values. Never
   expose service-role or secret keys through Vite environment variables.
 - Optional provider secrets include `GH_MODELS_TOKEN`, `KIMI_API_KEY`,

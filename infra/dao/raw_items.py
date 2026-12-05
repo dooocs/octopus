@@ -1,64 +1,46 @@
 from __future__ import annotations
 
-import json
-from datetime import datetime, timezone
-from typing import Any, Iterable, Sequence
+from collections.abc import Iterable, Sequence
+from dataclasses import asdict
+from datetime import UTC, date, datetime
+from typing import Any
 
-from .base import AliyunRdsDaoBase
+from infra.supabase import SupabaseRestClient, SupabaseTable
+
 from .models import RawItemRecord
 
 
-def _json_param(value: dict[str, Any] | None) -> str | None:
-    if value is None:
-        return None
-    return json.dumps(value, ensure_ascii=False, separators=(",", ":"))
+def _payload(record: RawItemRecord) -> dict[str, Any]:
+    row = asdict(record)
+    for key, value in row.items():
+        if isinstance(value, datetime):
+            row[key] = value.replace(tzinfo=value.tzinfo or UTC).isoformat()
+        elif isinstance(value, date):
+            row[key] = value.isoformat()
+    return row
 
 
 class RawItemsDao:
-    """Write operations for the final raw_items table."""
+    """Supabase access to dated, channel-specific observations."""
 
-    COLUMNS = (
-        "id",
-        "url",
-        "source_type",
-        "sub_source_type",
-        "item_type",
-        "author_id",
-        "author_url",
-        "created_date",
-        "updated_date",
-        "source_published_date",
-        "snapshot_date",
-        "title",
-        "metrics",
-        "content",
-        "context_content",
-        "extra",
-        "scrape_config_snapshot",
-    )
+    def __init__(self, client: SupabaseRestClient):
+        self.client = client
 
-    UPDATE_COLUMNS = tuple(col for col in COLUMNS if col not in {"id", "created_date"})
-
-    def __init__(self, db: AliyunRdsDaoBase, table_name: str = "raw_items"):
-        self.db = db
-        self.table_name = table_name
-
-    @property
-    def upsert_sql(self) -> str:
-        columns = ", ".join(f"`{col}`" for col in self.COLUMNS)
-        placeholders = ", ".join(["%s"] * len(self.COLUMNS))
-        updates = ", ".join(f"`{col}` = VALUES(`{col}`)" for col in self.UPDATE_COLUMNS)
-        return (
-            f"INSERT INTO `{self.table_name}` ({columns}) "
-            f"VALUES ({placeholders}) "
-            f"ON DUPLICATE KEY UPDATE {updates}"
-        )
+    def record_collection(self, records: Sequence[RawItemRecord], *, importing: bool = False) -> int:
+        if not records:
+            return 0
+        count = self.client.rpc("octp_record_observations", {
+            "p_rows": [_payload(record) for record in records], "p_importing": importing,
+        })
+        if count != len(records):
+            raise RuntimeError(f"Supabase acknowledged {count} of {len(records)} collection rows")
+        return count
 
     def upsert(self, record: RawItemRecord) -> int:
-        return self.db.execute_update(self.upsert_sql, self._params(record))
+        return self.record_collection([record])
 
     def upsert_many(self, records: Iterable[RawItemRecord]) -> int:
-        return self.db.executemany_update(self.upsert_sql, (self._params(record) for record in records))
+        return self.record_collection(list(records))
 
     def upsert_from_mapping(self, row: dict[str, Any]) -> int:
         return self.upsert(RawItemRecord.from_mapping(row))
@@ -72,77 +54,49 @@ class RawItemsDao:
     def upsert_many_from_crawler_items(self, items: Iterable[Any]) -> int:
         return self.upsert_many(RawItemRecord.from_crawler_item(item) for item in items)
 
+    def _read(self, *, sources=None, day=None, since=None, ids=None) -> list[dict[str, Any]]:
+        if sources == [] or ids == []:
+            return []
+        rows = []
+        after_id, after_source = "", ""
+        page_size = 200
+        while True:
+            page = self.client.rpc("octp_read_observations", {
+                "p_sources": sources, "p_date": day, "p_since": since, "p_ids": ids,
+                "p_after_id": after_id, "p_after_source": after_source, "p_limit": page_size,
+            })
+            if not isinstance(page, list):
+                raise TypeError("Expected a page of Octopus observations")
+            for row in page:
+                for key in ("created_date", "updated_date", "source_published_date"):
+                    if row.get(key):
+                        row[key] = datetime.fromisoformat(row[key])
+            rows.extend(page)
+            if len(page) < page_size:
+                return rows
+            after_id = page[-1]["id"]
+            after_source = page[-1]["sub_source_type"] if day else ""
+
     def select_published_since(self, sub_source_types: Sequence[str], since: datetime) -> list[dict[str, Any]]:
-        """Rows of these sub source types published at or after `since` (UTC), oldest first."""
-        if not sub_source_types:
-            return []
-        placeholders = ", ".join(["%s"] * len(sub_source_types))
-        sql = (
-            f"SELECT * FROM `{self.table_name}` "
-            f"WHERE `sub_source_type` IN ({placeholders}) AND `source_published_date` >= %s "
-            "ORDER BY `source_published_date` ASC"
+        rows = self._read(sources=list(sub_source_types), since=since.astimezone(UTC).isoformat())
+        return sorted(rows, key=lambda r: (r["source_published_date"], r["id"]))
+
+    def select_by_snapshot_date(
+        self, sub_source_types: Sequence[str], snapshot_date: str, *, ids: Sequence[str] | None = None,
+    ) -> list[dict[str, Any]]:
+        rows = self._read(sources=list(sub_source_types), day=snapshot_date, ids=None if ids is None else list(ids))
+        return sorted(rows, key=lambda r: (r["sub_source_type"], r["id"]))
+
+    def select_by_ids(self, ids: Sequence[str], sub_source_types: Sequence[str] | None = None) -> list[dict[str, Any]]:
+        sources = None if sub_source_types is None else list(sub_source_types)
+        return self._read(sources=sources, ids=list(ids))
+
+    def update_context_and_extra(
+        self, row_id: str, context_content: dict, extra: dict, *, sub_source_type: str, snapshot_date: str,
+        updated_date: datetime,
+    ) -> None:
+        SupabaseTable(self.client, "octp_raw_item_observations").update(
+            {"id": f"eq.{row_id}", "sub_source_type": f"eq.{sub_source_type}",
+             "snapshot_date": f"eq.{snapshot_date}", "updated_date": f"eq.{updated_date.isoformat()}"},
+            {"context_content": context_content, "extra": extra}, require_match=True,
         )
-        params = [*sub_source_types, since.astimezone(timezone.utc).replace(tzinfo=None)]
-        return [_decode_row(row) for row in self.db.execute_query(sql, params)]
-
-    def select_by_snapshot_date(self, sub_source_types: Sequence[str], snapshot_date: str) -> list[dict[str, Any]]:
-        """Rows of these sub source types written for one snapshot_date (YYYY-MM-DD)."""
-        if not sub_source_types:
-            return []
-        placeholders = ", ".join(["%s"] * len(sub_source_types))
-        sql = (
-            f"SELECT * FROM `{self.table_name}` "
-            f"WHERE `sub_source_type` IN ({placeholders}) AND `snapshot_date` = %s "
-            "ORDER BY `sub_source_type`, `id`"
-        )
-        return [_decode_row(row) for row in self.db.execute_query(sql, [*sub_source_types, snapshot_date])]
-
-    def select_by_ids(self, ids: Sequence[str]) -> list[dict[str, Any]]:
-        if not ids:
-            return []
-        placeholders = ", ".join(["%s"] * len(ids))
-        sql = f"SELECT * FROM `{self.table_name}` WHERE `id` IN ({placeholders})"
-        return [_decode_row(row) for row in self.db.execute_query(sql, list(ids))]
-
-    def update_context_and_extra(self, row_id: str, context_content: dict[str, Any], extra: dict[str, Any]) -> int:
-        """Rewrites only the two JSON columns of one row (maintenance scripts)."""
-        sql = f"UPDATE `{self.table_name}` SET `context_content` = %s, `extra` = %s WHERE `id` = %s"
-        return self.db.execute_update(sql, (_json_param(context_content), _json_param(extra), row_id))
-
-    def _params(self, record: RawItemRecord) -> Sequence[Any]:
-        return (
-            record.id,
-            record.url,
-            record.source_type,
-            record.sub_source_type,
-            record.item_type,
-            record.author_id,
-            record.author_url,
-            record.created_date,
-            record.updated_date,
-            record.source_published_date,
-            record.snapshot_date,
-            record.title,
-            _json_param(record.metrics),
-            record.content,
-            _json_param(record.context_content),
-            _json_param(record.extra),
-            _json_param(record.scrape_config_snapshot),
-        )
-
-
-_JSON_COLUMNS = ("metrics", "context_content", "extra", "scrape_config_snapshot")
-
-
-def _decode_row(row: dict[str, Any]) -> dict[str, Any]:
-    """JSON columns as objects, DATETIME columns as aware UTC datetimes."""
-    out = dict(row)
-    for key in _JSON_COLUMNS:
-        value = out.get(key)
-        if isinstance(value, (str, bytes)):
-            out[key] = json.loads(value) if value else None
-    for key in ("created_date", "updated_date", "source_published_date"):
-        value = out.get(key)
-        if isinstance(value, datetime) and value.tzinfo is None:
-            out[key] = value.replace(tzinfo=timezone.utc)
-    return out

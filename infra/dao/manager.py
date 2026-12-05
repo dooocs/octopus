@@ -1,37 +1,28 @@
 from __future__ import annotations
 
-from .base import AliyunRdsDaoBase, RdsConfig
+from contextlib import AbstractContextManager
+
+from infra.supabase import SupabaseRestClient
+
 from .models import RawItemRecord
 from .raw_items import RawItemsDao
 
 
-class OctopusDao:
-    """Single entry point for DAO calls."""
+class OctopusDao(AbstractContextManager):
+    """The REST transport owns each connection; retaining the context API is safe."""
 
-    def __init__(self, db: AliyunRdsDaoBase):
-        self.db = db
-        self.raw_items = RawItemsDao(db)
+    def __exit__(self, exc_type, exc, traceback) -> None:
+        pass
 
-    @classmethod
-    def from_config(cls, config: RdsConfig) -> OctopusDao:
-        return cls(AliyunRdsDaoBase(config))
+    def __init__(self, client: SupabaseRestClient):
+        self.raw_items = RawItemsDao(client)
 
     @classmethod
-    def from_env(cls, prefix: str = "OCTOPUS_RDS_") -> OctopusDao:
-        return cls(AliyunRdsDaoBase.from_env(prefix))
+    def from_env(cls) -> OctopusDao:
+        return cls(SupabaseRestClient.from_env())
 
     def upsert_raw_item(self, record: RawItemRecord) -> int:
         return self.raw_items.upsert(record)
 
     def upsert_raw_items(self, records: list[RawItemRecord]) -> int:
         return self.raw_items.upsert_many(records)
-
-    def close(self) -> None:
-        self.db.close()
-
-    def __enter__(self) -> OctopusDao:
-        self.db.connect()
-        return self
-
-    def __exit__(self, exc_type: object, exc: object, traceback: object) -> None:
-        self.db.__exit__(exc_type, exc, traceback)

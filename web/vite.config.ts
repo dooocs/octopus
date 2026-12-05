@@ -16,6 +16,10 @@ function isPublicKey(key: string): boolean {
 
 export default defineConfig(({ mode }) => {
   const env = loadEnv(mode, '.', 'VITE_')
+  const url = env.VITE_AHA_ALIYUN_SUPABASE_URL?.trim().replace(/\/+$/, '')
+  if (url && url !== 'https://spb-bp1i9c0v2h0d8a82.supabase.opentrust.net') {
+    throw new Error('VITE_AHA_ALIYUN_SUPABASE_URL must point to the consolidated Octopus Supabase project.')
+  }
   const keys = [env.VITE_AHA_ALIYUN_SUPABASE_PUBLISHABLE_KEY, env.VITE_AHA_ALIYUN_SUPABASE_ANON_KEY]
     .map(key => key?.trim() || '').filter(Boolean)
   if (keys.some(key => !isPublicKey(key))) {

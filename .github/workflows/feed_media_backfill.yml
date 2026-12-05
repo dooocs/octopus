@@ -1,7 +1,7 @@
 name: Feed Media Backfill
 
 # One-off maintenance (scripts/backfill_feed_media.py): archive the videos of
-# recent feed posts to OSS, strip X CDN URLs from every feed row in raw_items,
+# recent feed posts to OSS, strip X CDN URLs from the latest feed observations,
 # then re-run feed_digest and ask ahaIndex2 to publish /feed. Shares the
 # feed-pipeline concurrency group, so it never overlaps an hourly collect.
 
@@ -31,15 +31,6 @@ jobs:
 
       SUPABASE_URL: ${{ secrets.ALIYUN_SUPABASE_URL }}
       SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.ALIYUN_SUPABASE_SERVICE_ROLE_KEY }}
-
-      OCTOPUS_RDS_HOST: ${{ secrets.OCTOPUS_RDS_HOST }}
-      OCTOPUS_RDS_PORT: ${{ secrets.OCTOPUS_RDS_PORT }}
-      OCTOPUS_RDS_USER: ${{ secrets.OCTOPUS_RDS_USER }}
-      OCTOPUS_RDS_PASSWORD: ${{ secrets.OCTOPUS_RDS_PASSWORD }}
-      OCTOPUS_RDS_DATABASE: ${{ secrets.OCTOPUS_RDS_DATABASE }}
-      OCTOPUS_RDS_CHARSET: ${{ secrets.OCTOPUS_RDS_CHARSET }}
-      OCTOPUS_RDS_CONNECT_TIMEOUT: ${{ secrets.OCTOPUS_RDS_CONNECT_TIMEOUT }}
-      OCTOPUS_RDS_SSL_CA: ${{ secrets.OCTOPUS_RDS_SSL_CA }}
 
       OSS_ACCESS_KEY_ID: ${{ secrets.OSS_ACCESS_KEY_ID }}
       OSS_ACCESS_KEY_SECRET: ${{ secrets.OSS_ACCESS_KEY_SECRET }}

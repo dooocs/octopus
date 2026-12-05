@@ -1,9 +1,9 @@
 name: Daily Sources
 
 # Sources that only octopus scrapes for the AI 日报 (新产品 / 独立开发 / Reddit).
-# Runs at 00:40 Beijing: scrape into Aliyun RDS raw_items, then the
-# aha_daily_handoff pipeline copies today's rows into ahaIndexSync's Supabase
-# raw_items + items_content, which ahaIndexSync's 02:00 run processes and ranks.
+# At 00:40 Beijing, collect observations into Supabase. The daily handoff copies
+# the subscribed rows into raw_items and items_content in the same project for
+# ahaIndexSync's 02:00 processing and ranking run.
 #
 # One failed source does not block the others: every source is scraped, the
 # handoff still runs, and the job fails at the end so the failure is visible
@@ -18,7 +18,7 @@ on:
   workflow_dispatch:
     inputs:
       write:
-        description: "Write to RDS and hand off to ahaIndexSync. Off = dry run: JSONL artifact only."
+        description: "Write to Supabase and hand off to ahaIndexSync. Off = dry run: JSONL artifact only."
         required: false
         type: boolean
         default: true
@@ -38,15 +38,6 @@ jobs:
 
       SUPABASE_URL: ${{ secrets.ALIYUN_SUPABASE_URL }}
       SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.ALIYUN_SUPABASE_SERVICE_ROLE_KEY }}
-
-      OCTOPUS_RDS_HOST: ${{ secrets.OCTOPUS_RDS_HOST }}
-      OCTOPUS_RDS_PORT: ${{ secrets.OCTOPUS_RDS_PORT }}
-      OCTOPUS_RDS_USER: ${{ secrets.OCTOPUS_RDS_USER }}
-      OCTOPUS_RDS_PASSWORD: ${{ secrets.OCTOPUS_RDS_PASSWORD }}
-      OCTOPUS_RDS_DATABASE: ${{ secrets.OCTOPUS_RDS_DATABASE }}
-      OCTOPUS_RDS_CHARSET: ${{ secrets.OCTOPUS_RDS_CHARSET }}
-      OCTOPUS_RDS_CONNECT_TIMEOUT: ${{ secrets.OCTOPUS_RDS_CONNECT_TIMEOUT }}
-      OCTOPUS_RDS_SSL_CA: ${{ secrets.OCTOPUS_RDS_SSL_CA }}
 
       PRODUCTHUNT_TOKEN: ${{ secrets.PRODUCTHUNT_TOKEN }}
       # Optional. Without them Reddit is read through RSS (its JSON refuses GitHub runner IPs).
@@ -72,7 +63,7 @@ jobs:
         run: |
           args=(--only "$SOURCES" --continue-on-error --fail-on-error --output outputs/daily_sources/raw_items.jsonl)
           if [[ "$WRITE" == "true" ]]; then
-            args+=(--write-rds)
+            args+=(--write-supabase)
           fi
           set -o pipefail
           python -m scripts.global_scrape "${args[@]}" | tee scrape.log

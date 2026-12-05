@@ -135,8 +135,7 @@ export default function PipelinesPanel({ pipelines, configs, loading, onReload, 
         </button>
       </div>
       <p className="channel-desc">
-        加工流程读取 raw_items，写入自己的产出表。"读取"是按条件选数据（软依赖），删掉一个博主或一条配置只会让输入变少；
-        "依赖的采集配置"是硬依赖，被依赖的配置不能删除或归档，只能停用。
+        加工流程按条件读取采集记录，写入各自的产出表。被流程列为「依赖的采集配置」的配置只能停用。
       </p>
 
       {error ? (

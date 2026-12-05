@@ -6,9 +6,8 @@ Sources that only octopus scrapes reach the briefing through this pipeline:
 it copies the selected sub_source_types' rows for today's snapshot_date into
 those two tables in ahaIndexSync's shape, before ahaIndexSync's 02:00 run.
 
-This is the anti-corruption layer between the two systems and the only place
-that knows ahaIndexSync's row shape. It goes away when octopus takes over
-processing.
+This adapter maps Octopus observations into the input shape that ahaIndexSync
+uses for daily processing.
 
 Config (octp_pipelines.input):
     {
@@ -112,7 +111,15 @@ def run_aha_daily_handoff(config: PipelineConfig, deps: Deps) -> dict[str, Any]:
     snapshot_date = deps.now().astimezone(zone).date().isoformat()
 
     rows = deps.raw_items.select_by_snapshot_date(list(sources), snapshot_date)
-    ids = [str(row["id"]) for row in rows]
+    # The observation store can hold the same URL from several channels. Sync
+    # accepts one row per URL. Prefer the newest observation, then the channel key.
+    # The DAO returns timezone-aware timestamps for stored observations.
+    by_id = {}
+    for row in sorted(rows, key=lambda r: r["sub_source_type"]):
+        existing = by_id.get(row["id"])
+        if existing is None or row["updated_date"] > existing["updated_date"]:
+            by_id[row["id"]] = row
+    ids = list(by_id)
     owned_elsewhere: set[str] = set()
     for chunk in _chunks(ids):
         for existing in raw_table.select({"id": f"in.({','.join(chunk)})", "select": "id,scraper_slug"}):
@@ -123,7 +130,7 @@ def run_aha_daily_handoff(config: PipelineConfig, deps: Deps) -> dict[str, Any]:
     raw_rows: list[dict[str, Any]] = []
     content_rows: list[dict[str, Any]] = []
     per_source: dict[str, int] = {}
-    for row in rows:
+    for row in by_id.values():
         if str(row["id"]) in owned_elsewhere or not row.get("url") or not row.get("title"):
             continue
         sub_source_type = str(row.get("sub_source_type") or "")
@@ -144,6 +151,7 @@ def run_aha_daily_handoff(config: PipelineConfig, deps: Deps) -> dict[str, Any]:
     summary = {
         "snapshot_date": snapshot_date,
         "read": len(rows),
+        "duplicates": len(rows) - len(by_id),
         "handed_off": len(raw_rows),
         "skipped_owned_by_sync": len(owned_elsewhere),
         "per_source": per_source,

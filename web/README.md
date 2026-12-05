@@ -25,7 +25,8 @@ Required Supabase pieces:
 - Supabase Auth URL configuration includes the deployed Vercel domain and local
   dev URL, for example `http://localhost:5173`.
 - Existing Octopus admin tables: `public.octp_item_types`,
-  `public.octp_scraper_configs`, and `public.octp_scraper_logs`.
+  `public.octp_scraper_configs`, `public.octp_scrape_tasks` and `public.octp_pipelines`.
+- Apply the two [observation migrations](../supabase/migrations) to read dated records through the signed-in admin session.
 - RLS policies should restrict Octopus admin table reads/writes to the one
   allowed authenticated user. The client-side gate is for UX only. Use
   [`../sql/002_create_octp_scraper_admin_tables.sql`](../sql/002_create_octp_scraper_admin_tables.sql)

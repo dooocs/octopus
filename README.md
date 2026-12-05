@@ -1,16 +1,30 @@
 # Octopus
 
-Octopus is a general-purpose crawler foundation. Its final output contract is a
-single `raw_items` table designed for downstream consumers: stable item identity,
-source metadata, time fields, main content, and structured context.
+Octopus writes collected content directly to the consolidated Supabase project.
+`octp_raw_item_observations` stores each URL's text, metadata and context per
+business date and channel. Consumers can read dated observations or the latest
+matching version of each URL through `octp_read_observations`.
 
-The current schema discussion lives in:
+The original MySQL schema design is archived here:
 
 - [docs/raw-items-output-schema.html](docs/raw-items-output-schema.html)
 
 The crawler foundation refactor plan lives in:
 
 - [docs/octopus-crawler-foundation.md](docs/octopus-crawler-foundation.md)
+
+## Supabase storage and consumers
+
+The collector, feed processor, daily handoff and admin all use the consolidated Aliyun Supabase project `spb-bp1i9c0v2h0d8a82`. The **Daily Sources** workflow collects its seven existing channels. **Feed Collect** collects `x_feed_accounts`. Each source batch is written in one transaction. The daily handoff writes its subscribed items into the existing Sync input tables in the same project and preserves rows owned by Sync's scrapers.
+
+**采集记录** opens on the most recent visible collection date. An administrator can select a different date, filter by channel and find a URL or item ID. History follows the permissions of the channel in `octp_scraper_configs`, including archived channels. Observations with no matching channel configuration remain available to backend consumers. **Global Scrape** also maintains the older one-day preview for existing readers.
+
+### Switching storage
+
+1. On the consolidated project, apply [the observation migration](supabase/migrations/20261205104745_octopus_raw_observations.sql) and [the admin read policy](supabase/migrations/20261205140223_octopus_admin_observation_reads.sql). These use the existing Octopus configuration and preview tables. The first migration preserves the stored preview as historical observations.
+2. For the one-time historical copy, use a read-only MySQL account and the target Supabase credentials. Install `pip install '.[legacy-import]'` and run `python -m scripts.import_legacy_raw_items --mysql`. The legacy reader uses `OCTOPUS_RDS_HOST`, `OCTOPUS_RDS_USER`, `OCTOPUS_RDS_PASSWORD` and `OCTOPUS_RDS_DATABASE`, with optional `OCTOPUS_RDS_PORT` and `OCTOPUS_RDS_SSL_CA`. For dated JSONL archives, use `--jsonl FILE`. MySQL contains the last retained row per URL. Earlier overwritten observations require retained archives.
+3. For the final copy, pause scheduled collectors and allow in-flight runs to finish. Repeat the import and check the same source with `--verify-only`. The check reports exact matches, legacy millisecond precision differences and newer observations separately. Missing rows and content differences print sample keys and return a failure. Review the counts before switching. Keep the previous deployment and a record of the cutoff time.
+4. Switch Octopus to this version. Verify a collected batch in Supabase and the admin, compare the feed output and the daily handoff with their source rows, then resume the schedules. If returning to the former deployment, first account for observations and feed cursor changes since the cutoff.
 
 ## Source Adapters
 
@@ -23,7 +37,7 @@ now lives in native `crawler/sources/*` adapters that implement `discover`,
 
 - `crawler/core/`: contracts, adapter registry, runner, and validation.
 - `crawler/sources/`: source-specific adapters.
-- `crawler/outputs/`: output targets such as JSONL and RDS.
+- `crawler/outputs/`: output targets such as JSONL and Supabase.
 - `crawler/runtime/`: managed run orchestration.
 - `infra/`: external gateways, DAO access, and Supabase REST helpers.
 - `scripts/`: thin CLI entry points and one-off utilities.
@@ -72,37 +86,10 @@ Database writes live under `infra/dao/`. Callers should use `OctopusDao` as the
 single DAO entry point instead of importing table-specific DAO classes in
 business code.
 
-Aliyun RDS MySQL environment variables:
+Set `SUPABASE_URL` and `SUPABASE_SERVICE_ROLE_KEY` in the server environment using [.env.example](.env.example). Collection, Feed and the daily handoff use these same credentials.
 
 ```bash
-OCTOPUS_RDS_HOST=
-OCTOPUS_RDS_PORT=3306
-OCTOPUS_RDS_USER=
-OCTOPUS_RDS_PASSWORD=
-OCTOPUS_RDS_DATABASE=
-OCTOPUS_RDS_CHARSET=utf8mb4
-OCTOPUS_RDS_CONNECT_TIMEOUT=10
-OCTOPUS_RDS_SSL_CA=
-```
-
-Use [.env.example](.env.example) as the local template. `OCTOPUS_RDS_SSL_CA` is
-optional and only needed when the RDS instance requires SSL verification.
-
-Example:
-
-```python
-from infra.dao import OctopusDao, RawItemRecord
-
-row = RawItemRecord.from_mapping(raw_item_output)
-
-with OctopusDao.from_env() as dao:
-    dao.upsert_raw_item(row)
-```
-
-Run enabled adapters and write final output rows to RDS:
-
-```bash
-python -m scripts.global_scrape --continue-on-error --write-rds
+python -m scripts.global_scrape --continue-on-error --write-supabase
 ```
 
 ## Web Admin
@@ -111,19 +98,10 @@ The React admin site lives in [`web/`](web/). It is a Vite app intended to be
 deployed to Vercel with `web` as the project root directory.
 
 It uses Supabase Auth with GitHub OAuth, matching the existing `ahaAdmin`
-pattern. It defaults to the same Supabase project and publishable key used by
-`ahaAdmin`; Vercel environment variables can override them:
-
-```bash
-VITE_SUPABASE_URL=https://wyhpcfjtmtitorinkevj.supabase.co
-VITE_SUPABASE_PUBLISHABLE_KEY=sb_publishable_Mhngg1gf4z4dkj-xh5TsMg_Pz3crwfo
-VITE_ALLOWED_GITHUB_LOGIN=walihome
-VITE_ALLOWED_SUPABASE_USER_ID=
-```
-
-`VITE_ALLOWED_SUPABASE_USER_ID` is optional but recommended for deployment
-because a Supabase user UUID is more stable than GitHub profile metadata. Do not
-put a Supabase service-role key in this frontend.
+pattern. Configure the same consolidated Supabase project as the collector in
+`VITE_AHA_ALIYUN_SUPABASE_URL`, its publishable key in
+`VITE_AHA_ALIYUN_SUPABASE_PUBLISHABLE_KEY`, and the authorized administrator's
+UUID in `VITE_AHA_ALIYUN_OCTOPUS_USER_ID`. See [web/.env.example](web/.env.example).
 
 Supabase does not need a separate install step for this web app. Make sure the
 GitHub Auth provider is enabled, the Auth redirect URL allow list includes the
@@ -151,50 +129,11 @@ the selected rows from `octp_scraper_configs` on the right. Creating or editing
 rows writes to the Supabase `octp_scraper_configs` table. Managed all-source runs
 use the trusted GitHub Action described below.
 
-There is also a manual GitHub Action named `aliyun_rds_test`. It does not run
-real crawlers. It upserts one deterministic smoke-test row into `raw_items` so
-you can validate RDS connectivity, credentials, table structure, and DAO writes.
-The workflow calls the installed console script `octopus-aliyun-rds-test`, so it
-does not depend on ad hoc `PYTHONPATH` settings.
-
 ## Global Scrape Action
 
-The manual GitHub Action `Global Scrape` reads enabled rows from Supabase
-`octp_scraper_configs`, writes one row per scraper execution into
-`octp_scraper_logs`, runs the supported Octopus source adapters, and can upsert
-the resulting rows into the Aliyun RDS `raw_items` table.
+**Global Scrape** reads enabled configs from Supabase and logs scraper executions. With `write_supabase` enabled, it commits observations and refreshes the compatibility preview for the selected date.
 
-When `write_rds` is enabled, the Action then refreshes one Supabase frontend
-test table, `octp_snapshot_raw_items`. The refresh reads Aliyun RDS `raw_items`
-for the same `snapshot_date`, deletes the existing snapshot rows in Supabase,
-recomputes each row ID as `md5(url)`, and inserts the current rows in batches.
-This table is a single-day test snapshot, not a full historical mirror of
-`raw_items`.
-
-Create the Supabase snapshot table once before enabling the refresh step:
-
-```bash
-sql/005_create_octp_snapshot_raw_items.sql
-```
-
-The refresh uses `SUPABASE_SERVICE_ROLE_KEY` on the server side. Frontend clients
-should only read `octp_snapshot_raw_items`; RLS follows the existing Octopus
-admin gate, so `anon` is not granted access.
-
-Required GitHub secrets:
-
-```bash
-SUPABASE_URL=
-SUPABASE_SERVICE_ROLE_KEY=
-OCTOPUS_RDS_HOST=
-OCTOPUS_RDS_PORT=3306
-OCTOPUS_RDS_USER=
-OCTOPUS_RDS_PASSWORD=
-OCTOPUS_RDS_DATABASE=
-OCTOPUS_RDS_CHARSET=utf8mb4
-OCTOPUS_RDS_CONNECT_TIMEOUT=10
-OCTOPUS_RDS_SSL_CA=
-```
+The collection workflows use the GitHub secrets `ALIYUN_SUPABASE_URL` and `ALIYUN_SUPABASE_SERVICE_ROLE_KEY`.
 
 Provider secrets reused from `ahaIndexSync` where applicable:
 
@@ -210,7 +149,7 @@ PRODUCTHUNT_TOKEN=
 Manual local equivalent:
 
 ```bash
-python -m scripts.global_scrape --continue-on-error --write-rds
+python -m scripts.global_scrape --continue-on-error --write-supabase
 python -m scripts.sync_raw_items_snapshot
 ```
 

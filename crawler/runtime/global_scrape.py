@@ -15,7 +15,7 @@ except ImportError:  # pragma: no cover
 
 from crawler.core.registry import list_types
 from crawler.core.runner import run_config
-from crawler.outputs import JsonlOutput, RdsOutput
+from crawler.outputs import JsonlOutput, SupabaseOutput
 from infra.supabase import (
     SupabaseRestClient,
     load_enabled_runtime_configs,
@@ -110,7 +110,7 @@ def run_global_scrape(args: argparse.Namespace) -> int:
     jsonl_output = JsonlOutput(Path(args.output)) if args.output else None
     if jsonl_output:
         jsonl_output.reset()
-    rds_output = RdsOutput() if args.write_rds else None
+    supabase_output = SupabaseOutput(client) if args.write_supabase else None
 
     run_id = client.create_scrape_run(
         {
@@ -167,8 +167,8 @@ def run_global_scrape(args: argparse.Namespace) -> int:
             written = 0
             if jsonl_output:
                 jsonl_output.write(result.rows)
-            if rds_output:
-                written = rds_output.write(result.rows)
+            if supabase_output:
+                written = supabase_output.write(result.rows)
 
             duration_ms = int((time.monotonic() - started) * 1000)
             total_items += len(result.rows)
@@ -176,8 +176,8 @@ def run_global_scrape(args: argparse.Namespace) -> int:
 
             # State (e.g. the feed cursor) only advances when the rows reached
             # the durable sink; a JSONL-only test run must not skip ahead.
-            if config.get("id") and not args.write_rds:
-                print(f"  state not saved for {config['name']}: run without --write-rds")
+            if config.get("id") and not args.write_supabase:
+                print(f"  state not saved for {config['name']}: run without --write-supabase")
             elif config.get("id"):
                 client.upsert_scraper_state(
                     {
@@ -245,7 +245,7 @@ def run_global_scrape(args: argparse.Namespace) -> int:
         "failed": failed,
         "items": total_items,
         "written": total_written,
-        "write_rds": bool(args.write_rds),
+        "write_supabase": bool(args.write_supabase),
         "output_path": str(args.output) if args.output else None,
     }
     _update_run_safe(
@@ -283,7 +283,7 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="With --only: also run those configs when disabled (manual test runs).",
     )
-    parser.add_argument("--write-rds", action="store_true", help="Write crawler output to Aliyun RDS MySQL.")
+    parser.add_argument("--write-supabase", action="store_true", help="Write crawler output to Supabase.")
     parser.add_argument("--continue-on-error", action="store_true", help="Continue after scraper failure.")
     parser.add_argument("--fail-on-error", action="store_true", help="Exit non-zero after all configs finish if failed.")
     parser.add_argument("--fail-fast", action="store_true", help="Stop immediately on first scraper failure.")

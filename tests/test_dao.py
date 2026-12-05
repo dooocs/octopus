@@ -1,27 +1,12 @@
 from __future__ import annotations
 
-import json
+from unittest.mock import Mock
 import unittest
 from datetime import date, datetime, timezone
-from typing import Any, Iterable, Sequence
 
 from crawler.core.contracts import raw_item_id_from_url
 from infra.dao import RawItemRecord, RawItemsDao
 from crawler.core.contracts import RawItem
-
-
-class FakeDb:
-    def __init__(self) -> None:
-        self.calls: list[tuple[str, list[Sequence[Any]]]] = []
-
-    def execute_update(self, sql: str, params: Sequence[Any]) -> int:
-        self.calls.append((sql, [params]))
-        return 1
-
-    def executemany_update(self, sql: str, params_seq: Iterable[Sequence[Any]]) -> int:
-        params = list(params_seq)
-        self.calls.append((sql, params))
-        return len(params)
 
 
 class RawItemsDaoTest(unittest.TestCase):
@@ -53,8 +38,9 @@ class RawItemsDaoTest(unittest.TestCase):
         self.assertEqual(record.snapshot_date, date(2026, 6, 6))
 
     def test_raw_items_upsert_serializes_json_params(self) -> None:
-        db = FakeDb()
-        dao = RawItemsDao(db)  # type: ignore[arg-type]
+        db = Mock()
+        db.rpc.return_value = 1
+        dao = RawItemsDao(db)
         record = RawItemRecord(
             id="abc",
             url="https://example.com/demo",
@@ -78,14 +64,18 @@ class RawItemsDaoTest(unittest.TestCase):
         affected = dao.upsert(record)
 
         self.assertEqual(affected, 1)
-        sql, params_seq = db.calls[0]
-        params = params_seq[0]
-        self.assertIn("ON DUPLICATE KEY UPDATE", sql)
-        self.assertNotIn("`created_date` = VALUES(`created_date`)", sql)
-        self.assertEqual(json.loads(params[12]), {"views": 10})
-        self.assertEqual(json.loads(params[14]), {"summary": "Short"})
-        self.assertEqual(json.loads(params[15]), {"feed_url": "https://example.com/feed"})
-        self.assertEqual(json.loads(params[16]), {"max_items": 10})
+        name, payload = db.rpc.call_args.args
+        self.assertEqual(name, "octp_record_observations")
+        row = payload["p_rows"][0]
+        self.assertEqual(row["snapshot_date"], "2026-06-06")
+        self.assertEqual(row["created_date"], "2026-06-06T01:00:00+00:00")
+        self.assertEqual(row["metrics"], {"views": 10})
+        self.assertEqual(row["context_content"], {"summary": "Short"})
+        self.assertEqual(row["extra"], {"feed_url": "https://example.com/feed"})
+        self.assertEqual(row["scrape_config_snapshot"], {"max_items": 10})
+        db.rpc.return_value = 0
+        with self.assertRaisesRegex(RuntimeError, "acknowledged"):
+            dao.upsert(record)
 
 
 if __name__ == "__main__":

@@ -12,9 +12,14 @@ from unittest.mock import patch
 import httpx
 
 from infra.gateways.llm import ChatClient, LlmError
-from processing.core import Deps, run_pipeline
-from processing.core import PipelineIncomplete
-from processing.feed_digest import FILTER_SYSTEM, build_posts, missing_root_ids, needs_translation, parse_label
+from processing.core import Deps, PipelineIncomplete, run_pipeline
+from processing.feed_digest import (
+    FILTER_SYSTEM,
+    build_posts,
+    missing_root_ids,
+    needs_translation,
+    parse_label,
+)
 
 NOW = datetime(2026, 10, 16, 6, 0, tzinfo=timezone.utc)
 
@@ -86,7 +91,7 @@ class FakeRawItems:
     def select_published_since(self, subs, since):
         return [r for r in self.rows if r["sub_source_type"] in subs and r["source_published_date"] >= since]
 
-    def select_by_ids(self, ids):
+    def select_by_ids(self, ids, sub_source_types=None):
         return [r for r in self.older + self.rows if r["id"] in set(ids)]
 
 
@@ -416,22 +421,17 @@ class ChatClientTest(unittest.TestCase):
 
 class RawItemsReadTest(unittest.TestCase):
     def test_select_published_since_decodes_json_and_utc_datetimes(self) -> None:
+        from unittest.mock import Mock
+
         from infra.dao.raw_items import RawItemsDao
-
-        class FakeDb:
-            def __init__(self) -> None:
-                self.calls = []
-
-            def execute_query(self, sql, params=()):
-                self.calls.append((sql, list(params)))
-                return [{"id": "a", "extra": '{"tweet_id": "1"}', "context_content": None, "metrics": "",
-                         "source_published_date": datetime(2026, 10, 16, 1, 0)}]
-
-        db = FakeDb()
+        db = Mock()
+        db.rpc.return_value = [{"id": "a", "extra": {"tweet_id": "1"}, "metrics": None,
+                                "source_published_date": "2026-10-16T01:00:00+00:00"}]
         rows = RawItemsDao(db).select_published_since(["x_feed_accounts"], NOW - timedelta(hours=24))
-        sql, params = db.calls[0]
-        self.assertIn("`sub_source_type` IN (%s)", sql)
-        self.assertEqual(params, ["x_feed_accounts", datetime(2026, 10, 15, 6, 0)])
+        name, params = db.rpc.call_args.args
+        self.assertEqual(name, "octp_read_observations")
+        self.assertEqual(params["p_sources"], ["x_feed_accounts"])
+        self.assertEqual(params["p_since"], "2026-10-15T06:00:00+00:00")
         self.assertEqual(rows[0]["extra"], {"tweet_id": "1"})
         self.assertIsNone(rows[0]["metrics"])
         self.assertEqual(rows[0]["source_published_date"], datetime(2026, 10, 16, 1, 0, tzinfo=timezone.utc))

@@ -5,8 +5,9 @@ from pathlib import Path
 from typing import Any
 
 from infra.dao import OctopusDao, RawItemRecord
+from infra.supabase import SupabaseRestClient
 
-__all__ = ["JsonlOutput", "RdsOutput"]
+__all__ = ["JsonlOutput", "SupabaseOutput"]
 
 
 class JsonlOutput:
@@ -28,10 +29,12 @@ class JsonlOutput:
         return len(rows)
 
 
-class RdsOutput:
+class SupabaseOutput:
+    def __init__(self, client: SupabaseRestClient) -> None:
+        self.dao = OctopusDao(client)
+
     def write(self, rows: list[dict[str, Any]]) -> int:
         records = [RawItemRecord.from_mapping(row) for row in rows]
         if not records:
             return 0
-        with OctopusDao.from_env() as dao:
-            return dao.raw_items.upsert_many(records)
+        return self.dao.raw_items.record_collection(records)

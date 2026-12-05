@@ -55,7 +55,7 @@ def _required_string(row: Mapping[str, Any], field_name: str) -> str:
 
 @dataclass(frozen=True)
 class RawItemRecord:
-    """Final raw_items table model for MySQL/RDS writes."""
+    """Normalized observation with UTC timestamps."""
 
     id: str
     url: str

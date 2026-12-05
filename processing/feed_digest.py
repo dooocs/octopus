@@ -261,7 +261,7 @@ def run_feed_digest(config: PipelineConfig, deps: Deps) -> dict[str, Any]:
     since = deps.now() - window
 
     rows = deps.raw_items.select_published_since(sub_source_types, since)
-    roots = deps.raw_items.select_by_ids(missing_root_ids(rows))
+    roots = deps.raw_items.select_by_ids(missing_root_ids(rows), sub_source_types)
     posts = build_posts([*rows, *roots])
 
     posts_table = deps.table(POSTS_TABLE)

@@ -316,16 +316,16 @@ class HandoffTest(unittest.TestCase):
         self.assertEqual(row["published_at"], "2026-10-26T10:00:00+00:00")
         self.assertIn("Top comments:\n- x: Great", build_body(self.ROW))
 
-    def _run(self, existing):
+    def _run(self, existing, rows=None, sources=None):
         raw_table, content_table = _Table(existing), _Table()
         tables = {"raw_items": raw_table, "items_content": content_table}
         deps = Deps(
-            raw_items=_RawItems([self.ROW]),
+            raw_items=_RawItems([self.ROW] if rows is None else rows),
             table=lambda name: tables[name],
             llm=lambda cfg: None,
             now=lambda: datetime(2026, 10, 26, 16, 45, tzinfo=timezone.utc),  # 00:45 Beijing on the 27th
         )
-        config = PipelineConfig(id="p", slug="aha_daily_handoff", name="x", kind="aha_daily_handoff", enabled=True, input={"sources": self.SOURCES})
+        config = PipelineConfig(id="p", slug="aha_daily_handoff", name="x", kind="aha_daily_handoff", enabled=True, input={"sources": sources or self.SOURCES})
         return run_aha_daily_handoff(config, deps), raw_table, content_table, deps
 
     def test_hands_off_todays_rows_in_beijing_date(self) -> None:
@@ -339,6 +339,17 @@ class HandoffTest(unittest.TestCase):
         summary, raw_table, _, _ = self._run([{"id": "abc", "scraper_slug": "octopus"}])
         self.assertEqual(summary["handed_off"], 1)
         self.assertEqual(len(raw_table.upserts[0][0]), 1)
+
+    def test_two_channels_with_one_url_handoff_the_latest_observation_once(self) -> None:
+        first = {**self.ROW, "updated_date": self.ROW["source_published_date"].replace(day=27, hour=1)}
+        second = {**first, "sub_source_type": "another_channel", "content": "Second", "title": "Second"}
+        sources = {**self.SOURCES, "another_channel": self.SOURCES["reddit_r_localllama"]}
+        for hour, winner in [(2, first), (1, second)]:
+            with self.subTest(hour=hour):
+                summary, raw, content, _ = self._run([], [{**first, "updated_date": first["updated_date"].replace(hour=hour)}, second], sources)
+                self.assertEqual((summary["read"], summary["duplicates"], summary["handed_off"]), (2, 1, 1))
+                self.assertEqual(raw.upserts[0][0][0]["title"], winner["title"])
+                self.assertEqual(content.upserts[0][0][0]["raw_body"], build_body(winner))
 
     def test_rows_owned_by_ahaindexsync_are_left_alone(self) -> None:
         summary, raw_table, _, _ = self._run([{"id": "abc", "scraper_slug": "hackernews"}])
