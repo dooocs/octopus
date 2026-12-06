@@ -121,7 +121,7 @@ class RSSAdapter(SourceAdapterBase):
         metadata = source.get("metadata") if isinstance(source.get("metadata"), dict) else {}
         cutoff = datetime.now(timezone.utc) - timedelta(hours=fetch_window)
 
-        resp = http_get(url, timeout=15, headers=HEADERS)
+        resp = http_get(url, timeout=15, headers=HEADERS, retries=2)
         if resp.status_code != 200:
             return []
         parsed = feedparser.parse(resp.text)
