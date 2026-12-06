@@ -13,8 +13,7 @@ from crawler.sources.web_helpers import (
     recent_identities,
     remember_identities,
 )
-from processing.aha_daily_handoff import build_body, run_aha_daily_handoff, to_sync_row
-from processing.core import Deps, PipelineConfig
+from processing.core import pipeline_kinds
 
 
 class _Resp:
@@ -256,106 +255,10 @@ class ProductHuntDayTest(unittest.TestCase):
         self.assertEqual(start, "2026-11-02T08:00:00+00:00")
 
 
-class _Table:
-    def __init__(self, existing=None) -> None:
-        self.existing = existing or []
-        self.upserts: list[tuple[list, str]] = []
-
-    def select(self, params):
-        return self.existing
-
-    def upsert(self, rows, on_conflict):
-        self.upserts.append((rows, on_conflict))
-
-    def insert(self, payload):
-        return {}
-
-    def update(self, filters, payload):
-        pass
-
-    def delete(self, filters):
-        pass
-
-
-class _RawItems:
-    def __init__(self, rows) -> None:
-        self.rows = rows
-        self.calls = []
-
-    def select_published_since(self, sub_source_types, since):
-        return []
-
-    def select_by_ids(self, ids):
-        return []
-
-    def select_by_snapshot_date(self, sub_source_types, snapshot_date):
-        self.calls.append((list(sub_source_types), snapshot_date))
-        return [r for r in self.rows if r["sub_source_type"] in sub_source_types]
-
-
-class HandoffTest(unittest.TestCase):
-    ROW = {
-        "id": "abc", "url": "https://www.reddit.com/r/LocalLLaMA/comments/abc123/top_post/", "title": "Top post",
-        "source_type": "NEWS", "sub_source_type": "reddit_r_localllama", "item_type": "discussion",
-        "author_id": "first", "author_url": "https://reddit.com/user/first",
-        "source_published_date": datetime(2026, 10, 26, 10, tzinfo=timezone.utc), "snapshot_date": "2026-10-27",
-        "metrics": {"score": 0, "comments": 0}, "content": "Hello world",
-        "context_content": {"top_comments": [{"author": "x", "text": "Great"}]},
-        "extra": {"subreddit": "LocalLLaMA"}, "scrape_config_snapshot": {"name": "Reddit r/LocalLLaMA"},
-    }
-    SOURCES = {"reddit_r_localllama": {"source_name": "Reddit r/LocalLLaMA", "source_type": "NEWS", "content_type": "reddit"}}
-
-    def test_row_shape_matches_ahaindexsync(self) -> None:
-        row = to_sync_row(self.ROW, self.SOURCES["reddit_r_localllama"], "2026-10-27")
-        self.assertEqual(row["original_url"], self.ROW["url"])
-        self.assertEqual(row["source_name"], "Reddit r/LocalLLaMA")
-        self.assertEqual(row["content_type"], "reddit")
-        self.assertEqual(row["scraper_slug"], "octopus")  # FK to ahaIndexSync scraper_configs.slug
-        self.assertEqual(row["extra"]["octopus"]["sub_source_type"], "reddit_r_localllama")
-        self.assertEqual(row["extra"]["source_tag"], "reddit_r_localllama")
-        self.assertEqual(row["published_at"], "2026-10-26T10:00:00+00:00")
-        self.assertIn("Top comments:\n- x: Great", build_body(self.ROW))
-
-    def _run(self, existing, rows=None, sources=None):
-        raw_table, content_table = _Table(existing), _Table()
-        tables = {"raw_items": raw_table, "items_content": content_table}
-        deps = Deps(
-            raw_items=_RawItems([self.ROW] if rows is None else rows),
-            table=lambda name: tables[name],
-            llm=lambda cfg: None,
-            now=lambda: datetime(2026, 10, 26, 16, 45, tzinfo=timezone.utc),  # 00:45 Beijing on the 27th
-        )
-        config = PipelineConfig(id="p", slug="aha_daily_handoff", name="x", kind="aha_daily_handoff", enabled=True, input={"sources": sources or self.SOURCES})
-        return run_aha_daily_handoff(config, deps), raw_table, content_table, deps
-
-    def test_hands_off_todays_rows_in_beijing_date(self) -> None:
-        summary, raw_table, content_table, deps = self._run([])
-        self.assertEqual(deps.raw_items.calls, [(["reddit_r_localllama"], "2026-10-27")])
-        self.assertEqual(summary["handed_off"], 1)
-        self.assertEqual(raw_table.upserts[0][0][0]["snapshot_date"], "2026-10-27")
-        self.assertEqual(content_table.upserts[0][0][0]["item_id"], "abc")
-
-    def test_rerun_overwrites_its_own_rows(self) -> None:
-        summary, raw_table, _, _ = self._run([{"id": "abc", "scraper_slug": "octopus"}])
-        self.assertEqual(summary["handed_off"], 1)
-        self.assertEqual(len(raw_table.upserts[0][0]), 1)
-
-    def test_two_channels_with_one_url_handoff_the_latest_observation_once(self) -> None:
-        first = {**self.ROW, "updated_date": self.ROW["source_published_date"].replace(day=27, hour=1)}
-        second = {**first, "sub_source_type": "another_channel", "content": "Second", "title": "Second"}
-        sources = {**self.SOURCES, "another_channel": self.SOURCES["reddit_r_localllama"]}
-        for hour, winner in [(2, first), (1, second)]:
-            with self.subTest(hour=hour):
-                summary, raw, content, _ = self._run([], [{**first, "updated_date": first["updated_date"].replace(hour=hour)}, second], sources)
-                self.assertEqual((summary["read"], summary["duplicates"], summary["handed_off"]), (2, 1, 1))
-                self.assertEqual(raw.upserts[0][0][0]["title"], winner["title"])
-                self.assertEqual(content.upserts[0][0][0]["raw_body"], build_body(winner))
-
-    def test_rows_owned_by_ahaindexsync_are_left_alone(self) -> None:
-        summary, raw_table, _, _ = self._run([{"id": "abc", "scraper_slug": "hackernews"}])
-        self.assertEqual(summary["handed_off"], 0)
-        self.assertEqual(summary["skipped_owned_by_sync"], 1)
-        self.assertEqual(raw_table.upserts[0][0], [])
+class ConsumerOwnershipTest(unittest.TestCase):
+    def test_daily_projection_belongs_to_sync_and_feed_keeps_its_consumer(self):
+        self.assertNotIn("aha_daily_handoff", pipeline_kinds())
+        self.assertIn("feed_digest", pipeline_kinds())
 
 
 if __name__ == "__main__":

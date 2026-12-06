@@ -99,7 +99,6 @@ def pipeline_kinds() -> list[str]:
 
 
 def _load_all() -> None:
-    import processing.aha_daily_handoff  # noqa: F401
     import processing.feed_digest  # noqa: F401
 
 

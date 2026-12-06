@@ -158,6 +158,17 @@ export default function PipelinesPanel({ pipelines, configs, loading, onReload, 
       ) : (
         <div className="pipeline-list">
           {pipelines.map((pipeline) => {
+            if (pipeline.kind === 'aha_daily_handoff') {
+              return (
+                <article className="pipeline-card" key={pipeline.id}>
+                  <header>
+                    <div><strong>历史日报交接</strong><span>{pipeline.slug}</span></div>
+                    <a href="https://admin.amazingindex.com/" target="_blank" rel="noopener noreferrer">管理 Sync 日报订阅 ↗</a>
+                  </header>
+                  <PipelineRuns pipelineId={pipeline.id} />
+                </article>
+              )
+            }
             const selector = asObject(pipeline.input.selector)
             const llm = asObject(pipeline.input.llm)
             const sources = pipeline.octp_pipeline_sources || []

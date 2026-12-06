@@ -15,7 +15,7 @@ The crawler foundation refactor plan lives in:
 
 ## Supabase storage and consumers
 
-The collector, feed processor, daily handoff and admin all use the consolidated Aliyun Supabase project `spb-bp1i9c0v2h0d8a82`. The **Daily Sources** workflow collects every enabled channel with the daily schedule. Its dated run records the attempted channels, source failures and committed observation count. **Feed Collect** collects `x_feed_accounts`. Each source batch is written in one transaction. Sync selects its own subscriptions from the dated observations, prepares its daily inputs, and performs ranking and publication. Other consumers use the same observation API independently.
+The collector, feed processor and admin all use the consolidated Aliyun Supabase project `spb-bp1i9c0v2h0d8a82`. The **Daily Sources** workflow collects every enabled channel with the daily schedule. Its dated run records the attempted channels, source failures and committed observation count. **Feed Collect** collects `x_feed_accounts`. Each source batch is written in one transaction. Sync selects its own subscriptions from the dated observations, prepares its daily inputs, and performs ranking and publication. Other consumers use the same observation API independently.
 
 **采集记录** opens on the most recent visible collection date. An administrator can select a different date, filter by channel and find a URL or item ID. History follows the permissions of the channel in `octp_scraper_configs`, including archived channels. Observations with no matching channel configuration remain available to backend consumers. **Global Scrape** also maintains the older one-day preview for existing readers.
 
@@ -24,7 +24,7 @@ The collector, feed processor, daily handoff and admin all use the consolidated 
 1. On the consolidated project, apply [the observation migration](supabase/migrations/20261205104745_octopus_raw_observations.sql), [the admin read policy](supabase/migrations/20261205140223_octopus_admin_observation_reads.sql), [the MySQL archive](supabase/migrations/20261206040159_octopus_legacy_raw_items.sql) and [the retained collection exports](supabase/migrations/20261206041630_octopus_legacy_raw_archives.sql). The first migration preserves the stored preview as historical observations. The importer keeps every original MySQL ID and its payload in the service-only archive. When multiple IDs describe the same dated URL and channel, consumers see the latest update, with the canonical ID taking precedence on ties. The service-only export archive preserves the original JSONL bytes, row counts and SHA-256 hashes.
 2. For the one-time historical copy, use a read-only MySQL account and the target Supabase credentials. Install `pip install '.[legacy-import]'` and run `python -m scripts.import_legacy_raw_items --mysql`. The legacy reader uses `OCTOPUS_RDS_HOST`, `OCTOPUS_RDS_USER`, `OCTOPUS_RDS_PASSWORD` and `OCTOPUS_RDS_DATABASE`, with optional `OCTOPUS_RDS_PORT` and `OCTOPUS_RDS_SSL_CA`. For dated JSONL archives, use `--jsonl FILE`. MySQL contains the last retained row per URL. Earlier overwritten observations require retained archives.
 3. For the final copy, pause scheduled collectors and allow in-flight runs to finish. Repeat the import and check the same source with `--verify-only`. The check reports exact matches, legacy millisecond precision differences and newer observations separately. Missing rows and content differences print sample keys and return a failure. Review the counts before switching. Keep the previous deployment and a record of the cutoff time.
-4. Switch Octopus to this version. Verify a collected batch in Supabase and the admin, compare the feed output and the daily handoff with their source rows, then resume the schedules. If returning to the former deployment, first account for observations and feed cursor changes since the cutoff.
+4. Switch Octopus to this version. Verify a collected batch in Supabase and the admin, compare the feed output and Sync’s daily subscription with their source rows, then resume the schedules. If returning to the former deployment, first account for observations and feed cursor changes since the cutoff.
 
 ## Source Adapters
 
@@ -86,7 +86,7 @@ Database writes live under `infra/dao/`. Callers should use `OctopusDao` as the
 single DAO entry point instead of importing table-specific DAO classes in
 business code.
 
-Set `SUPABASE_URL` and `SUPABASE_SERVICE_ROLE_KEY` in the server environment using [.env.example](.env.example). Collection, Feed and the daily handoff use these same credentials.
+Set `SUPABASE_URL` and `SUPABASE_SERVICE_ROLE_KEY` in the server environment using [.env.example](.env.example). Collection and Feed use these credentials. Sync reads the shared observations from its own trusted runtime.
 
 ```bash
 python -m scripts.global_scrape --continue-on-error --write-supabase
