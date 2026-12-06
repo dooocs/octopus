@@ -16,6 +16,9 @@ declare
   url_id text[] := array[item->>'id'];
   page jsonb;
 begin
+  assert not has_table_privilege('authenticated','public.octp_legacy_raw_archives','select');
+  insert into public.octp_legacy_raw_archives (artifact_id,run_id,name,row_count,sha256,jsonl)
+    values (1,1,'fixture',1,encode(sha256(convert_to(E'{}\n','UTF8')),'hex'),E'{}\n');
   perform public.octp_record_observations(jsonb_build_array(item,next_day,other,item));
   perform public.octp_record_observations(jsonb_build_array(item,next_day,other));
   perform public.octp_record_observations(jsonb_build_array(next_day || '{"title":"late import"}'),true);
