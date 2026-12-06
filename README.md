@@ -17,6 +17,8 @@ The crawler foundation refactor plan lives in:
 
 The collector, feed processor and admin all use the consolidated Aliyun Supabase project `spb-bp1i9c0v2h0d8a82`. The **Daily Sources** workflow collects every enabled channel with the daily schedule. Its dated run records the attempted channels, source failures and committed observation count. **Feed Collect** collects `x_feed_accounts`. Each source batch is written in one transaction. Sync selects its own subscriptions from the dated observations, prepares its daily inputs, and performs ranking and publication. Other consumers use the same observation API independently.
 
+The source cutover migrations in `supabase/migrations` import the old Sync selectors, dated items and retained original comments and repository metadata. If a native collection updates the same URL on the same date, its previous Sync original is available in `context_content.legacy_sync_original`. The Sync repository owns `sync_daily_sources` and the projection into its scenario tables.
+
 **采集记录** opens on the most recent visible collection date. An administrator can select a different date, filter by channel and find a URL or item ID. History follows the permissions of the channel in `octp_scraper_configs`, including archived channels. Observations with no matching channel configuration remain available to backend consumers. **Global Scrape** also maintains the older one-day preview for existing readers.
 
 ### Switching storage

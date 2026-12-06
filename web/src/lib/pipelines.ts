@@ -41,6 +41,7 @@ export async function setPipelineEnabled(id: string, enabled: boolean) {
 export function pipelineReferences(pipelines: PipelineRow[]): PipelineReferences {
   const refs: PipelineReferences = new Map()
   for (const pipeline of pipelines) {
+    if (pipeline.kind === 'aha_daily_handoff') continue
     for (const source of pipeline.octp_pipeline_sources || []) {
       const list = refs.get(source.scraper_config_id) || []
       list.push({ id: pipeline.id, name: pipeline.name })
