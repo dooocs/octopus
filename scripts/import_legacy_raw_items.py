@@ -14,6 +14,8 @@ from dotenv import load_dotenv
 
 from crawler.core.contracts import raw_item_id_from_url
 from infra.dao import OctopusDao, RawItemRecord
+from infra.supabase import SupabaseTable
+from scripts.legacy_mysql_snapshot import copy_originals, mysql_snapshot, observation_rows, verify_originals
 
 
 def legacy_rows() -> Iterator[dict]:
@@ -117,9 +119,7 @@ def main() -> None:
     parser.add_argument("--verify-only", action="store_true", help="Compare every source row with Supabase without writing")
     args = parser.parse_args()
     dao = OctopusDao.from_env()
-    source_file = closing(legacy_rows()) if args.mysql else args.jsonl.open(encoding="utf-8")
-    with source_file as stream:
-        rows = stream if args.mysql else (json.loads(line) for line in stream if line.strip())
+    def process(rows):
         if args.verify_only:
             result = verify_rows(rows, dao)
             print(f"matched={result.matched} legacy_precision={result.legacy_precision} newer={result.newer} "
@@ -131,6 +131,16 @@ def main() -> None:
         else:
             count = import_rows(rows, dao)
             print(f"Legacy observations acknowledged by Supabase: {count}")
+
+    if args.mysql:
+        archive = SupabaseTable(dao.raw_items.client, "octp_legacy_raw_items")
+        with closing(legacy_rows()) as source_rows, mysql_snapshot(source_rows) as db:
+            archive_count = verify_originals(db, archive) if args.verify_only else copy_originals(db, archive)
+            print(f"Original MySQL rows {'verified' if args.verify_only else 'archived'}: {archive_count}")
+            process(observation_rows(db))
+    else:
+        with args.jsonl.open(encoding="utf-8") as stream:
+            process(json.loads(line) for line in stream if line.strip())
 
 
 if __name__ == "__main__":

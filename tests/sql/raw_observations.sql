@@ -42,6 +42,10 @@ begin
   perform public.octp_refresh_raw_snapshot('1900-01-01');
   assert exists (select 1 from public.octp_snapshot_raw_items where id=item->>'id'),'retain preview on empty day';
   assert not has_table_privilege('anon','public.octp_raw_item_observations','SELECT'),'private raw rows';
+  assert not has_table_privilege('authenticated','public.octp_legacy_raw_items','SELECT'),'private historical originals';
+  insert into public.octp_legacy_raw_items(legacy_id,payload) values ('old-id', item || '{"id":"old-id"}');
+  assert (select observation_id=md5(item->>'url') from public.octp_legacy_raw_items where legacy_id='old-id'),
+    'original MySQL identity remains available separately';
   assert not has_function_privilege('authenticated','public.octp_record_observations(jsonb,boolean)','EXECUTE'),'service-only writes';
 end $$;
 reset role;

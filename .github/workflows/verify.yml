@@ -77,4 +77,5 @@ jobs:
           psql -v ON_ERROR_STOP=1 -f sql/005_create_octp_snapshot_raw_items.sql
           psql -v ON_ERROR_STOP=1 -f supabase/migrations/20261205104745_octopus_raw_observations.sql
           psql -v ON_ERROR_STOP=1 -f supabase/migrations/20261205140223_octopus_admin_observation_reads.sql
+          psql -v ON_ERROR_STOP=1 -f supabase/migrations/20261206040159_octopus_legacy_raw_items.sql
           psql -v ON_ERROR_STOP=1 -f tests/sql/raw_observations.sql
