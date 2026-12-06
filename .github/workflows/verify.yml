@@ -80,3 +80,4 @@ jobs:
           psql -v ON_ERROR_STOP=1 -f supabase/migrations/20261206040159_octopus_legacy_raw_items.sql
           psql -v ON_ERROR_STOP=1 -f supabase/migrations/20261206041630_octopus_legacy_raw_archives.sql
           psql -v ON_ERROR_STOP=1 -f tests/sql/raw_observations.sql
+          psql -v ON_ERROR_STOP=1 -f tests/sql/observation_history.sql
