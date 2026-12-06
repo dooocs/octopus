@@ -150,6 +150,30 @@ def _repo_record(
     )
 
 
+def _collect_related_repositories(record: SourceRecord, token: str) -> None:
+    owner, repo = record.extra["owner"], record.extra["repo"]
+    topics = record.extra.get("topics")
+    headers = _auth_headers(token)
+    if topics is None:
+        response = http_get(f"https://api.github.com/repos/{owner}/{repo}", headers=headers, timeout=15)
+        response.raise_for_status()
+        topics = response.json().get("topics") or []
+        record.extra["topics"] = topics
+    if not topics:
+        record.context_content["related_repositories"] = []
+        return
+    response = http_get(
+        "https://api.github.com/search/repositories", headers=headers, timeout=20,
+        params={"q": " ".join(f"topic:{t}" for t in topics[:3]), "sort": "stars", "order": "desc", "per_page": 10},
+    )
+    response.raise_for_status()
+    record.context_content["related_repositories"] = [
+        {k: item.get(k) for k in ("full_name", "description", "html_url", "stargazers_count")}
+        for item in response.json().get("items") or []
+        if item.get("full_name") and item["full_name"].lower() != f"{owner}/{repo}".lower()
+    ][:8]
+
+
 class _GitHubRepoEnricher(SourceAdapterBase):
     def enrich(self, ctx: RunContext, records: list[SourceRecord], config: ScraperConfig) -> list[SourceRecord]:
         token = _github_token()
@@ -164,6 +188,11 @@ class _GitHubRepoEnricher(SourceAdapterBase):
         do_images = enrich_enabled(config, "github_images")
         do_star_history = enrich_enabled(config, "star_history")
         for record in records:
+            if enrich_enabled(config, "related_repositories"):
+                try:
+                    _collect_related_repositories(record, token)
+                except Exception as exc:
+                    print(f"GitHub related repositories unavailable for {record.title}: {exc}")
             owner = str(record.extra.get("owner") or record.author_id)
             repo = str(record.extra.get("repo") or record.title.split("/", 1)[-1])
             readme_raw = _fetch_readme_raw(owner, repo, token) if owner and do_readme else ""
@@ -210,7 +239,7 @@ class GitHubTrendingAdapter(_GitHubRepoEnricher):
         input_schema_version=1,
         input_schema=input_schema(
             fetch={"timeout": INTEGER},
-            enrich_names=["github_readme", "github_languages", "github_images", "star_history"],
+            enrich_names=["github_readme", "github_languages", "github_images", "star_history", "related_repositories"],
         ),
         default_input=default_input(
             fetch={"timeout": 15},
@@ -222,7 +251,7 @@ class GitHubTrendingAdapter(_GitHubRepoEnricher):
             ],
         ),
         required_secrets=["GH_MODELS_TOKEN"],
-        supported_enrichers=["github_readme", "github_languages", "github_images", "star_history"],
+        supported_enrichers=["github_readme", "github_languages", "github_images", "star_history", "related_repositories"],
         description="抓取 GitHub Trending 仓库榜单。",
     )
 
@@ -287,7 +316,7 @@ class GitHubSearchAdapter(_GitHubRepoEnricher):
                 "badge_patterns": {"type": "array", "items": STRING},
             },
             filters={"min_stars": INTEGER},
-            enrich_names=["github_readme", "github_languages", "github_images", "star_history"],
+            enrich_names=["github_readme", "github_languages", "github_images", "star_history", "related_repositories"],
         ),
         default_input=default_input(
             source={"queries": [{"q": "topic:ai stars:>100", "label": "ai"}]},
@@ -301,7 +330,7 @@ class GitHubSearchAdapter(_GitHubRepoEnricher):
             ],
         ),
         required_secrets=["GH_MODELS_TOKEN"],
-        supported_enrichers=["github_readme", "github_languages", "github_images", "star_history"],
+        supported_enrichers=["github_readme", "github_languages", "github_images", "star_history", "related_repositories"],
         description="按关键词搜索近期 GitHub 仓库。",
     )
 

@@ -64,6 +64,8 @@ def runtime_config_from_row(row: dict[str, Any]) -> dict[str, Any]:
         "sub_source_type": str(sub_source_type),
         "item_type": str(item_type),
         "input_schema_version": int(row.get("input_schema_version") or 1),
+        "collection_schedule": row.get("collection_schedule"),
+        "article_context": _json_object(row.get("article_context"), field_name="article_context"),
         "input": input_value,
     }
 
@@ -122,6 +124,7 @@ class SupabaseRestClient:
             params={
                 "select": "*",
                 "enabled": "eq.true",
+                "archived_at": "is.null",
                 "order": "priority.asc,name.asc",
             },
             timeout=30,

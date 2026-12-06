@@ -21,6 +21,7 @@ class FakeClient:
     def __init__(self, rows: list[dict]) -> None:
         self.rows = rows
         self.states: list[dict] = []
+        self.runs: list[dict] = []
 
     def fetch_enabled_config_rows(self):
         return [r for r in self.rows if r["enabled"]]
@@ -32,7 +33,7 @@ class FakeClient:
         return "run-1"
 
     def update_scrape_run(self, run_id, payload):
-        pass
+        self.runs.append(payload)
 
     def create_scrape_task(self, payload):
         return "task-1"
@@ -89,6 +90,18 @@ class RuntimeTest(unittest.TestCase):
     def test_include_disabled_requires_only(self) -> None:
         with self.assertRaisesRegex(ValueError, "needs --only"):
             self._run(FakeClient([]), include_disabled=True)
+
+    def test_daily_receipt_only_covers_the_full_daily_schedule(self):
+        daily = dict(_row("test_daily", True), collection_schedule="daily")
+        client = FakeClient([daily, _row("hourly_feed", True)])
+        _, selected = self._run(client, schedule="daily", write_supabase=True)
+        self.assertEqual(selected, ["test_daily"])
+        self.assertEqual(client.runs[-1]["summary"]["channels"], selected)
+        self.assertTrue(client.runs[-1]["summary"]["write_supabase"])
+        with self.assertRaises(ValueError):
+            self._run(client, schedule="daily", only="test_daily")
+        self._run(client, schedule="daily")
+        self.assertFalse(client.runs[-1]["summary"]["write_supabase"])
 
     def test_state_only_advances_when_rows_reach_supabase(self) -> None:
         client = FakeClient([_row("x_feed_accounts", True)])

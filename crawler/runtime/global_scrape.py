@@ -93,7 +93,17 @@ def run_global_scrape(args: argparse.Namespace) -> int:
         ]
     else:
         loaded = load_enabled_runtime_configs(client)
+    schedule = getattr(args, "schedule", None)
+    if schedule:
+        if only or include_disabled:
+            raise ValueError("A scheduled batch must run all enabled channels in its schedule")
+        loaded = [c for c in loaded if c.get("collection_schedule") == schedule]
     configs, skipped = split_supported_configs(loaded, list_types())
+    if schedule and (not configs or skipped):
+        raise ValueError(f"Incomplete {schedule} collection configuration: {len(configs)} runnable, {len(skipped)} unsupported")
+    if schedule:
+        run_context.update(collection_schedule=schedule, write_supabase=bool(args.write_supabase),
+                           channels=[c["sub_source_type"] for c in configs])
     if only:
         wanted = {value.strip() for value in only.split(",") if value.strip()}
         configs = [c for c in configs if c.get("sub_source_type") in wanted]
@@ -237,7 +247,7 @@ def run_global_scrape(args: argparse.Namespace) -> int:
                 )
                 raise
 
-    status = "success" if failed == 0 else "partial"
+    status = "success" if failed == 0 else ("failed" if failed == len(configs) else "partial")
     summary = {
         **run_context,
         "configs": len(configs),
@@ -248,15 +258,13 @@ def run_global_scrape(args: argparse.Namespace) -> int:
         "write_supabase": bool(args.write_supabase),
         "output_path": str(args.output) if args.output else None,
     }
-    _update_run_safe(
-        client,
-        run_id,
-        {
-            "status": status,
-            "finished_at": _utc_now_iso(),
-            "summary": summary,
-        },
-    )
+    completion = {"status": status, "finished_at": _utc_now_iso(), "summary": summary}
+    if schedule and args.write_supabase:
+        if not run_id:
+            raise RuntimeError("The scheduled collection has no durable run identity")
+        client.update_scrape_run(run_id, completion)
+    else:
+        _update_run_safe(client, run_id, completion)
     print(
         "global scrape summary: "
         f"configs={len(configs)} skipped={len(skipped)} failed={failed} "
@@ -283,6 +291,7 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="With --only: also run those configs when disabled (manual test runs).",
     )
+    parser.add_argument("--schedule", choices=("daily",), help="Run the complete set of channels on this schedule.")
     parser.add_argument("--write-supabase", action="store_true", help="Write crawler output to Supabase.")
     parser.add_argument("--continue-on-error", action="store_true", help="Continue after scraper failure.")
     parser.add_argument("--fail-on-error", action="store_true", help="Exit non-zero after all configs finish if failed.")

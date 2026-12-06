@@ -15,6 +15,8 @@ export type ScraperConfigRow = {
   source_type: string
   sub_source_type: string
   item_type: string
+  collection_schedule?: "daily" | null
+  article_context?: Record<string, JsonValue>
   input_schema_version?: number | null
   input: Record<string, JsonValue>
   archived_at?: string | null
@@ -31,6 +33,8 @@ export type ScraperConfigDraft = {
   source_type: string
   sub_source_type: string
   item_type: string
+  collection_schedule?: "daily" | null
+  article_context?: Record<string, JsonValue>
   input_schema_version: number
   input: Record<string, JsonValue>
 }

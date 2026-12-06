@@ -736,7 +736,8 @@
                   "github_readme",
                   "github_languages",
                   "github_images",
-                  "star_history"
+                  "star_history",
+                  "related_repositories"
                 ]
               },
               "when": {
@@ -790,7 +791,8 @@
       "github_readme",
       "github_languages",
       "github_images",
-      "star_history"
+      "star_history",
+      "related_repositories"
     ],
     "rate_limit": {},
     "description": "按关键词搜索近期 GitHub 仓库。"
@@ -845,7 +847,8 @@
                   "github_readme",
                   "github_languages",
                   "github_images",
-                  "star_history"
+                  "star_history",
+                  "related_repositories"
                 ]
               },
               "when": {
@@ -889,7 +892,8 @@
       "github_readme",
       "github_languages",
       "github_images",
-      "star_history"
+      "star_history",
+      "related_repositories"
     ],
     "rate_limit": {},
     "description": "抓取 GitHub Trending 仓库榜单。"

@@ -65,6 +65,8 @@ export default function ConfigModal({
   const [name, setName] = useState(row?.name || defaultName(initialChannel))
   const [priority, setPriority] = useState(row?.priority ?? 10)
   const [enabled, setEnabled] = useState(row?.enabled ?? true)
+  const [daily, setDaily] = useState(row?.collection_schedule === "daily")
+  const [articleContext, setArticleContext] = useState(JSON.stringify(row?.article_context || {}, null, 2))
   const [sourceType, setSourceType] = useState(row?.source_type || initialChannel.sourceType)
   const [subSourceType, setSubSourceType] = useState(
     row?.sub_source_type || slugify(defaultName(initialChannel)) || initialChannel.type
@@ -96,6 +98,13 @@ export default function ConfigModal({
     let parsed: unknown
     try {
       parsed = JSON.parse(jsonText)
+      const context = JSON.parse(articleContext)
+      if (!context || Array.isArray(context) || typeof context !== "object") throw new Error("正文采集选项必须是对象")
+      for (const [key, value] of Object.entries(context)) {
+        if (key === 'skip_domains' && Array.isArray(value) && value.every(domain => typeof domain === 'string')) continue
+        if (['full_text', 'archive_images', 'check_links', 'web_search'].includes(key) && typeof value === 'boolean') continue
+        throw new Error(`无法识别的采集选项或值：${key}`)
+      }
     } catch (jsonError) {
       setError(`JSON 格式错误: ${jsonError instanceof Error ? jsonError.message : String(jsonError)}`)
       return
@@ -140,6 +149,8 @@ export default function ConfigModal({
         name: name.trim(),
         scraper: scraper.trim(),
         enabled,
+        collection_schedule: daily ? "daily" : null,
+        article_context: JSON.parse(articleContext),
         priority,
         source_type: sourceType.trim(),
         sub_source_type: subSourceType.trim(),
@@ -205,6 +216,10 @@ export default function ConfigModal({
             <ToggleSwitch checked={enabled} label="切换启用状态" onChange={setEnabled} />
           </div>
 
+          <div className="field switch-field">
+            <span>加入每日采集</span>
+            <ToggleSwitch checked={daily} label="加入每日采集" onChange={setDaily} />
+          </div>
           <label className="field">
             <span>source_type</span>
             <input value={sourceType} onChange={(event) => setSourceType(event.target.value)} />
@@ -244,6 +259,10 @@ export default function ConfigModal({
           />
         </label>
 
+        <label className="field json-field">
+          <span>正文、链接与媒体采集选项</span>
+          <textarea spellCheck={false} value={articleContext} onChange={(event) => setArticleContext(event.target.value)} />
+        </label>
         {error ? <div className="form-error">{error}</div> : null}
 
         <footer className="modal-actions">

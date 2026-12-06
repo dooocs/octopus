@@ -47,6 +47,7 @@ def run_config(
             "id": config.id,
             "name": config.name,
             "scraper": config.scraper,
+            "priority": config.priority,
             "source_type": config.source_type,
             "sub_source_type": config.sub_source_type,
             "item_type": config.item_type,
@@ -54,6 +55,15 @@ def run_config(
             "input": config.input.to_dict(),
         }
         items.append(item)
+
+    if items and config_row.get("article_context"):
+        from concurrent.futures import ThreadPoolExecutor
+        from functools import partial
+        from crawler.sources.article_context import collect_article_context
+
+        collect = partial(collect_article_context, snapshot_date=snapshot_date, options=config_row["article_context"])
+        with ThreadPoolExecutor(max_workers=4) as workers:
+            list(workers.map(collect, items))
 
     if on_stage:
         on_stage("validate_output")

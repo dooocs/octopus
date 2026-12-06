@@ -15,7 +15,7 @@ The crawler foundation refactor plan lives in:
 
 ## Supabase storage and consumers
 
-The collector, feed processor, daily handoff and admin all use the consolidated Aliyun Supabase project `spb-bp1i9c0v2h0d8a82`. The **Daily Sources** workflow collects its seven existing channels. **Feed Collect** collects `x_feed_accounts`. Each source batch is written in one transaction. The daily handoff writes its subscribed items into the existing Sync input tables in the same project and preserves rows owned by Sync's scrapers.
+The collector, feed processor, daily handoff and admin all use the consolidated Aliyun Supabase project `spb-bp1i9c0v2h0d8a82`. The **Daily Sources** workflow collects every enabled channel with the daily schedule. Its dated run records the attempted channels, source failures and committed observation count. **Feed Collect** collects `x_feed_accounts`. Each source batch is written in one transaction. Sync selects its own subscriptions from the dated observations, prepares its daily inputs, and performs ranking and publication. Other consumers use the same observation API independently.
 
 **采集记录** opens on the most recent visible collection date. An administrator can select a different date, filter by channel and find a URL or item ID. History follows the permissions of the channel in `octp_scraper_configs`, including archived channels. Observations with no matching channel configuration remain available to backend consumers. **Global Scrape** also maintains the older one-day preview for existing readers.
 

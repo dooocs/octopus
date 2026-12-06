@@ -38,6 +38,8 @@ export async function saveScraperConfig(draft: ScraperConfigDraft) {
     name: draft.name,
     scraper: draft.scraper,
     enabled: draft.enabled,
+    collection_schedule: draft.collection_schedule || null,
+    article_context: draft.article_context || {},
     priority: draft.priority,
     source_type: draft.source_type,
     sub_source_type: draft.sub_source_type,
