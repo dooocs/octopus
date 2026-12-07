@@ -45,6 +45,54 @@ class OctopusAuditFixTests(unittest.TestCase):
         bucket.put_object.assert_not_called()
         resp.close.assert_called_once()
 
+    def test_http_transport_reuses_thread_local_session(self):
+        from infra.gateways import http_transport
+
+        s1 = http_transport._get_shared_session()
+        s2 = http_transport._get_shared_session()
+        self.assertIs(s1, s2)
+
+    def test_supabase_client_passes_retries_on_rest_and_rpc_calls(self):
+        from infra.supabase import OCTOPUS_SUPABASE_URL, SupabaseRestClient
+
+        client = SupabaseRestClient(OCTOPUS_SUPABASE_URL, "service-role-fixture")
+        ok_resp = MagicMock()
+        ok_resp.json.return_value = []
+        with patch("infra.supabase.http_get", return_value=ok_resp) as mock_get, \
+             patch("infra.supabase.http_post", return_value=ok_resp) as mock_post:
+            client.fetch_enabled_config_rows()
+            client.rpc("octp_read_observations", {"p_limit": 10})
+        self.assertGreaterEqual(mock_get.call_args.kwargs.get("retries", 0), 3)
+        self.assertGreaterEqual(mock_post.call_args.kwargs.get("retries", 0), 3)
+
+    def test_raw_items_dao_batches_large_record_collection(self):
+        from datetime import date
+        from infra.dao.models import RawItemRecord
+        from infra.dao.raw_items import RawItemsDao
+
+        client = MagicMock()
+        client.rpc.side_effect = lambda _name, params: len(params["p_rows"])
+        dao = RawItemsDao(client)
+        records = [
+            RawItemRecord.from_mapping({
+                "id": f"id-{i}",
+                "url": f"https://example.com/{i}",
+                "source_type": "web",
+                "sub_source_type": "hackernews",
+                "item_type": "article",
+                "snapshot_date": date(2026, 12, 7),
+                "title": f"Item {i}",
+                "created_date": "2026-12-07T00:00:00+00:00",
+                "updated_date": "2026-12-07T00:00:00+00:00",
+            })
+            for i in range(250)
+        ]
+        written = dao.record_collection(records)
+        self.assertEqual(written, 250)
+        self.assertEqual(client.rpc.call_count, 3)
+        chunk_sizes = [len(call.args[1]["p_rows"]) for call in client.rpc.call_args_list]
+        self.assertEqual(chunk_sizes, [100, 100, 50])
+
 
 if __name__ == "__main__":
     unittest.main()
