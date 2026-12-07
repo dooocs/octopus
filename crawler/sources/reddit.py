@@ -11,7 +11,7 @@ import requests
 
 from crawler.core.contracts import ChannelSpec, RawItem, RunContext, ScraperConfig, SourceAdapterBase, SourceRecord, enrich_enabled
 from crawler.core.registry import register_adapter
-from infra.gateways.http_transport import http_get, http_post
+from infra.gateways.http_transport import RetryableHttpError, http_get, http_post
 
 from .spec_helpers import BOOLEAN, INTEGER, STRING, default_input, input_schema
 from .web_helpers import SourceUnavailable
@@ -35,7 +35,7 @@ def _retry_get(url: str, params: dict, headers: dict, max_retries: int = 3) -> r
                 time.sleep(3**attempt)
                 continue
             return response
-        except requests.exceptions.Timeout:
+        except (requests.exceptions.Timeout, RetryableHttpError):
             if attempt < max_retries - 1:
                 time.sleep(3**attempt)
                 continue

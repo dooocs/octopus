@@ -165,6 +165,8 @@ class AIBlogAdapter(SourceAdapterBase):
                             break
             if published_at is None:
                 published_at = _extract_date_from_text(card.get_text(" ", strip=True))
+            if published_at is not None and published_at.tzinfo is None:
+                published_at = published_at.replace(tzinfo=timezone.utc)
             if cutoff and (published_at is None or published_at < cutoff):
                 continue
 

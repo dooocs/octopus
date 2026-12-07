@@ -7,7 +7,7 @@ import requests
 
 from crawler.core.contracts import ChannelSpec, RawItem, RunContext, ScraperConfig, SourceAdapterBase, SourceRecord
 from crawler.core.registry import register_adapter
-from infra.gateways.http_transport import http_get
+from infra.gateways.http_transport import RetryableHttpError, http_get
 from infra.gateways.oss import upload_image_to_oss
 
 from .spec_helpers import INTEGER, STRING_ARRAY, default_input, input_schema
@@ -33,7 +33,7 @@ def _retry_get(url: str, params: dict, max_retries: int = 3, timeout: int = 15) 
                 time.sleep(3**attempt)
                 continue
             return response
-        except requests.exceptions.Timeout:
+        except (requests.exceptions.Timeout, RetryableHttpError):
             if attempt < max_retries - 1:
                 time.sleep(3**attempt)
                 continue

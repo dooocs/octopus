@@ -135,136 +135,161 @@ def run_global_scrape(args: argparse.Namespace) -> int:
     total_items = 0
     total_written = 0
     failed = 0
+    run_finalized = False
 
-    for config in configs:
-        print(f"running scraper: {config['name']} [{config['scraper']}]")
-        started = time.monotonic()
-        task_id = client.create_scrape_task(
-            {
-                "run_id": run_id,
-                "scraper_config_id": config.get("id"),
-                "snapshot_date": args.date,
-                "scraper": config.get("scraper"),
-                "sub_source_type": config.get("sub_source_type"),
-                "status": "running",
-                "stage": "validate_config",
-                "config_snapshot": _config_snapshot(config),
-            }
-        )
-
-        try:
-            state = client.fetch_scraper_state(str(config.get("id"))) if config.get("id") else {}
-            result = run_config(
-                config,
-                args.date,
-                run_id=run_id,
-                task_id=task_id,
-                state=state,
-                on_stage=lambda stage: _update_task_safe(client, task_id, {"stage": stage}),
-            )
-
-            _update_task_safe(
-                client,
-                task_id,
+    try:
+        for config in configs:
+            print(f"running scraper: {config['name']} [{config['scraper']}]")
+            started = time.monotonic()
+            task_id = client.create_scrape_task(
                 {
-                    "stage": "sink",
-                    "items_discovered": result.items_discovered,
-                    "items_filtered": result.items_filtered,
-                    "items_enriched": result.items_enriched,
-                },
+                    "run_id": run_id,
+                    "scraper_config_id": config.get("id"),
+                    "snapshot_date": args.date,
+                    "scraper": config.get("scraper"),
+                    "sub_source_type": config.get("sub_source_type"),
+                    "status": "running",
+                    "stage": "validate_config",
+                    "config_snapshot": _config_snapshot(config),
+                }
             )
 
-            written = 0
-            if jsonl_output:
-                jsonl_output.write(result.rows)
-            if supabase_output:
-                written = supabase_output.write(result.rows)
-
-            duration_ms = int((time.monotonic() - started) * 1000)
-            total_items += len(result.rows)
-            total_written += written
-
-            # State (e.g. the feed cursor) only advances when the rows reached
-            # the durable sink; a JSONL-only test run must not skip ahead.
-            if config.get("id") and not args.write_supabase:
-                print(f"  state not saved for {config['name']}: run without --write-supabase")
-            elif config.get("id"):
-                client.upsert_scraper_state(
-                    {
-                        "scraper_config_id": config.get("id"),
-                        "state": result.state or {},
-                        "last_success_snapshot_date": args.date,
-                        "last_success_run_id": run_id,
-                    }
+            try:
+                state = client.fetch_scraper_state(str(config.get("id"))) if config.get("id") else {}
+                result = run_config(
+                    config,
+                    args.date,
+                    run_id=run_id,
+                    task_id=task_id,
+                    state=state,
+                    on_stage=lambda stage: _update_task_safe(client, task_id, {"stage": stage}),
                 )
 
-            _update_task_safe(
-                client,
-                task_id,
-                {
-                    "status": "success",
-                    "stage": "done",
-                    "items_written": written,
-                    "duration_ms": duration_ms,
-                    "error_message": None,
-                    "error_logs": [],
-                },
-            )
-            print(
-                f"scraper complete: {config['name']} items={len(result.rows)} "
-                f"written={written} duration_ms={duration_ms}"
-            )
-        except Exception as exc:
-            duration_ms = int((time.monotonic() - started) * 1000)
-            failed += 1
-            print(f"scraper failed: {config['name']} [{config['scraper']}] {exc}")
-            _update_task_safe(
-                client,
-                task_id,
-                {
-                    "status": "failed",
-                    "duration_ms": duration_ms,
-                    "error_message": str(exc),
-                    "error_logs": [{"type": exc.__class__.__name__, "message": str(exc)}],
-                },
-            )
-            if args.fail_fast or not args.continue_on_error:
-                _update_run_safe(
+                _update_task_safe(
                     client,
-                    run_id,
+                    task_id,
                     {
-                        "status": "failed",
-                        "finished_at": _utc_now_iso(),
-                        "summary": {
-                            **run_context,
-                            "configs": len(configs),
-                            "skipped": len(skipped),
-                            "failed": failed,
-                            "items": total_items,
-                            "written": total_written,
-                        },
+                        "stage": "sink",
+                        "items_discovered": result.items_discovered,
+                        "items_filtered": result.items_filtered,
+                        "items_enriched": result.items_enriched,
                     },
                 )
-                raise
 
-    status = "success" if failed == 0 else ("failed" if failed == len(configs) else "partial")
-    summary = {
-        **run_context,
-        "configs": len(configs),
-        "skipped": len(skipped),
-        "failed": failed,
-        "items": total_items,
-        "written": total_written,
-        "write_supabase": bool(args.write_supabase),
-        "output_path": str(args.output) if args.output else None,
-    }
-    completion = {"status": status, "finished_at": _utc_now_iso(), "summary": summary}
-    if schedule and args.write_supabase:
-        if not run_id:
-            raise RuntimeError("The scheduled collection has no durable run identity")
-        client.update_scrape_run(run_id, completion)
-    else:
-        _update_run_safe(client, run_id, completion)
+                written = 0
+                if jsonl_output:
+                    jsonl_output.write(result.rows)
+                if supabase_output:
+                    written = supabase_output.write(result.rows)
+
+                duration_ms = int((time.monotonic() - started) * 1000)
+                total_items += len(result.rows)
+                total_written += written
+
+                # State (e.g. the feed cursor) only advances when the rows reached
+                # the durable sink; a JSONL-only test run must not skip ahead.
+                if config.get("id") and not args.write_supabase:
+                    print(f"  state not saved for {config['name']}: run without --write-supabase")
+                elif config.get("id"):
+                    client.upsert_scraper_state(
+                        {
+                            "scraper_config_id": config.get("id"),
+                            "state": result.state or {},
+                            "last_success_snapshot_date": args.date,
+                            "last_success_run_id": run_id,
+                        }
+                    )
+
+                _update_task_safe(
+                    client,
+                    task_id,
+                    {
+                        "status": "success",
+                        "stage": "done",
+                        "items_written": written,
+                        "duration_ms": duration_ms,
+                        "error_message": None,
+                        "error_logs": [],
+                    },
+                )
+                print(
+                    f"scraper complete: {config['name']} items={len(result.rows)} "
+                    f"written={written} duration_ms={duration_ms}"
+                )
+            except Exception as exc:
+                duration_ms = int((time.monotonic() - started) * 1000)
+                failed += 1
+                print(f"scraper failed: {config['name']} [{config['scraper']}] {exc}")
+                _update_task_safe(
+                    client,
+                    task_id,
+                    {
+                        "status": "failed",
+                        "duration_ms": duration_ms,
+                        "error_message": str(exc),
+                        "error_logs": [{"type": exc.__class__.__name__, "message": str(exc)}],
+                    },
+                )
+                if args.fail_fast or not args.continue_on_error:
+                    _update_run_safe(
+                        client,
+                        run_id,
+                        {
+                            "status": "failed",
+                            "finished_at": _utc_now_iso(),
+                            "summary": {
+                                **run_context,
+                                "configs": len(configs),
+                                "skipped": len(skipped),
+                                "failed": failed,
+                                "items": total_items,
+                                "written": total_written,
+                            },
+                        },
+                    )
+                    run_finalized = True
+                    raise
+
+        status = "success" if failed == 0 else ("failed" if failed == len(configs) else "partial")
+        summary = {
+            **run_context,
+            "configs": len(configs),
+            "skipped": len(skipped),
+            "failed": failed,
+            "items": total_items,
+            "written": total_written,
+            "write_supabase": bool(args.write_supabase),
+            "output_path": str(args.output) if args.output else None,
+        }
+        completion = {"status": status, "finished_at": _utc_now_iso(), "summary": summary}
+        if schedule and args.write_supabase:
+            if not run_id:
+                raise RuntimeError("The scheduled collection has no durable run identity")
+            client.update_scrape_run(run_id, completion)
+        else:
+            _update_run_safe(client, run_id, completion)
+        run_finalized = True
+    except BaseException as exc:
+        if not run_finalized:
+            _update_run_safe(
+                client,
+                run_id,
+                {
+                    "status": "failed",
+                    "finished_at": _utc_now_iso(),
+                    "summary": {
+                        **run_context,
+                        "configs": len(configs),
+                        "skipped": len(skipped),
+                        "failed": failed,
+                        "items": total_items,
+                        "written": total_written,
+                        "uncaught_error": f"{exc.__class__.__name__}: {exc}",
+                    },
+                },
+            )
+        raise
+
     print(
         "global scrape summary: "
         f"configs={len(configs)} skipped={len(skipped)} failed={failed} "

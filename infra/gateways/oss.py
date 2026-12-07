@@ -92,6 +92,7 @@ def upload_image_to_oss(url: str, date_str: str | None = None) -> str | None:
     if not date_str:
         date_str = date.today().strftime("%Y%m%d")
 
+    max_image_bytes = 15 * 1024 * 1024
     try:
         resp = None
         for attempt in range(3):
@@ -105,16 +106,36 @@ def upload_image_to_oss(url: str, date_str: str | None = None) -> str | None:
             )
             if resp.status_code == 200:
                 break
+            status = resp.status_code
+            resp.close()
+            resp = None
             if attempt < 2:
-                print(f"  Image download {resp.status_code}, retrying in 3s ({attempt + 1}/2): {url[:60]}")
+                print(f"  Image download {status}, retrying in 3s ({attempt + 1}/2): {url[:60]}")
                 time.sleep(3)
         if resp is None or resp.status_code != 200:
             status = resp.status_code if resp is not None else "empty"
+            if resp is not None:
+                resp.close()
             print(f"  Image download failed [{status}]: {url[:80]}")
             return None
 
-        mime_type = resp.headers.get("Content-Type", "")
-        image_data = resp.content
+        try:
+            mime_type = (resp.headers.get("Content-Type") or "").split(";")[0].strip().lower()
+            if mime_type and not mime_type.startswith("image/"):
+                print(f"  Image skipped (content type {mime_type}): {url[:80]}")
+                return None
+
+            buf = bytearray()
+            for chunk in resp.iter_content(chunk_size=64 * 1024):
+                if not chunk:
+                    continue
+                buf.extend(chunk)
+                if len(buf) > max_image_bytes:
+                    print(f"  Image skipped (exceeds 15MB): {url[:80]}")
+                    return None
+            image_data = bytes(buf)
+        finally:
+            resp.close()
 
         if not image_data or len(image_data) < 100:
             return None

@@ -38,7 +38,6 @@ def _load_all() -> None:
     global _LOADED
     if _LOADED:
         return
-    _LOADED = True
     import crawler.sources.ai_blog  # noqa: F401
     import crawler.sources.arxiv  # noqa: F401
     import crawler.sources.community_linuxdo  # noqa: F401
@@ -60,3 +59,4 @@ def _load_all() -> None:
     import crawler.sources.twitter  # noqa: F401
     import crawler.sources.twitter_feed  # noqa: F401
     import crawler.sources.uneed  # noqa: F401
+    _LOADED = True

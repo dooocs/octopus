@@ -151,8 +151,11 @@ class HackerNewsAdapter(SourceAdapterBase):
         new_n = int(config.input.fetch.get("new_n") or 500)
         cutoff_hours = int(config.input.fetch.get("cutoff_hours") or 36)
         cutoff = datetime.now(timezone.utc) - timedelta(hours=cutoff_hours)
+        feed = str(config.input.source.get("feed") or "newstories").strip()
+        if feed not in ("newstories", "topstories", "beststories", "askstories", "showstories", "jobstories"):
+            feed = "newstories"
 
-        resp = http_get(f"{HN_API}/newstories.json", timeout=15)
+        resp = http_get(f"{HN_API}/{feed}.json", timeout=15)
         resp.raise_for_status()
         story_ids = resp.json()[:new_n]
         seen: set[str] = set()
