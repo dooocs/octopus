@@ -47,11 +47,10 @@ def validate_input(spec: ChannelSpec, input_value: dict[str, Any]) -> None:
     _validate_schema(spec.input_schema, input_value)
 
     supported = set(spec.supported_enrichers)
-    if supported:
-        for item in input_value.get("enrich", []):
-            name = item.get("name") if isinstance(item, dict) else None
-            if name and name not in supported:
-                raise ValueError(f"unsupported enrich step for {spec.scraper}: {name}")
+    for item in input_value.get("enrich", []):
+        name = item.get("name") if isinstance(item, dict) else None
+        if name and name not in supported:
+            raise ValueError(f"unsupported enrich step for {spec.scraper}: {name}")
 
 
 def validate_config(spec: ChannelSpec, config: ScraperConfig) -> None:

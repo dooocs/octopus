@@ -138,7 +138,7 @@ class RSSAdapter(SourceAdapterBase):
                 continue
             published_at = _parse_date(entry)
             if published_at is not None and published_at < cutoff:
-                break
+                continue
             feed_summary = _clean_text(getattr(entry, "summary", "") or getattr(entry, "description", "") or "")
             extra = {"source_tag": source.get("source_tag", ""), "feed_url": url}
             extra.update(metadata)

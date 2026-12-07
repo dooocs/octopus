@@ -125,8 +125,9 @@ class TwitterAdapter(SourceAdapterBase):
             if cursor:
                 page_params["cursor"] = cursor
             resp = await self._request_with_retry(endpoint, page_params)
-            inner = resp.get("data") or {}
-            tweets = [self._from_api_response(item) for item in inner.get("tweets", [])]
+            inner = resp.get("data") if isinstance(resp.get("data"), dict) else {}
+            raw_tweets = resp.get("tweets") if isinstance(resp.get("tweets"), list) else inner.get("tweets", [])
+            tweets = [self._from_api_response(item) for item in raw_tweets]
             if not tweets:
                 break
             all_tweets.extend(tweets)
