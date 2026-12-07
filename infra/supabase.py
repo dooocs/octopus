@@ -112,8 +112,17 @@ class SupabaseRestClient:
     def _table_url(self, table_name: str) -> str:
         return f"{self.url}/rest/v1/{table_name}"
 
+    SUPABASE_REST_RETRIES = 3
+    SUPABASE_INSERT_RETRIES = 2
+
     def rpc(self, name: str, params: dict[str, Any]) -> Any:
-        response = http_post(self._table_url(f"rpc/{name}"), headers=self.headers, json=params, timeout=120)
+        response = http_post(
+            self._table_url(f"rpc/{name}"),
+            headers=self.headers,
+            json=params,
+            timeout=120,
+            retries=self.SUPABASE_REST_RETRIES,
+        )
         response.raise_for_status()
         return response.json()
 
@@ -128,6 +137,7 @@ class SupabaseRestClient:
                 "order": "priority.asc,name.asc",
             },
             timeout=30,
+            retries=self.SUPABASE_REST_RETRIES,
         )
         response.raise_for_status()
         data = response.json()
@@ -144,6 +154,7 @@ class SupabaseRestClient:
                 "order": "priority.asc,name.asc",
             },
             timeout=30,
+            retries=self.SUPABASE_REST_RETRIES,
         )
         response.raise_for_status()
         data = response.json()
@@ -164,6 +175,7 @@ class SupabaseRestClient:
             params={"id": f"eq.{config_id}"},
             json={"input": input_value, "input_schema_version": input_schema_version},
             timeout=30,
+            retries=self.SUPABASE_REST_RETRIES,
         )
         response.raise_for_status()
 
@@ -173,6 +185,7 @@ class SupabaseRestClient:
             headers={**self.headers, "Prefer": "return=representation"},
             json=payload,
             timeout=30,
+            retries=self.SUPABASE_INSERT_RETRIES,
         )
         response.raise_for_status()
         data = response.json()
@@ -188,6 +201,7 @@ class SupabaseRestClient:
             params={"id": f"eq.{run_id}"},
             json=payload,
             timeout=30,
+            retries=self.SUPABASE_REST_RETRIES,
         )
         response.raise_for_status()
 
@@ -197,6 +211,7 @@ class SupabaseRestClient:
             headers={**self.headers, "Prefer": "return=representation"},
             json=payload,
             timeout=30,
+            retries=self.SUPABASE_INSERT_RETRIES,
         )
         response.raise_for_status()
         data = response.json()
@@ -212,6 +227,7 @@ class SupabaseRestClient:
             params={"id": f"eq.{task_id}"},
             json=payload,
             timeout=30,
+            retries=self.SUPABASE_REST_RETRIES,
         )
         response.raise_for_status()
 
@@ -225,6 +241,7 @@ class SupabaseRestClient:
                 "limit": "1",
             },
             timeout=30,
+            retries=self.SUPABASE_REST_RETRIES,
         )
         response.raise_for_status()
         data = response.json()
@@ -243,6 +260,7 @@ class SupabaseRestClient:
             params={"on_conflict": "scraper_config_id"},
             json=payload,
             timeout=30,
+            retries=self.SUPABASE_REST_RETRIES,
         )
         response.raise_for_status()
 
@@ -252,6 +270,7 @@ class SupabaseRestClient:
             headers={**self.headers, "Prefer": "return=representation"},
             json=payload,
             timeout=30,
+            retries=self.SUPABASE_INSERT_RETRIES,
         )
         response.raise_for_status()
         data = response.json()
@@ -267,6 +286,7 @@ class SupabaseRestClient:
             params={"id": f"eq.{log_id}"},
             json=payload,
             timeout=30,
+            retries=self.SUPABASE_REST_RETRIES,
         )
         response.raise_for_status()
 
@@ -283,7 +303,13 @@ class SupabaseTable:
         return self.client._table_url(self.name)
 
     def select(self, params: dict[str, str]) -> list[dict[str, Any]]:
-        response = http_get(self.url, headers=self.client.headers, params={"select": "*", **params}, timeout=30)
+        response = http_get(
+            self.url,
+            headers=self.client.headers,
+            params={"select": "*", **params},
+            timeout=30,
+            retries=self.client.SUPABASE_REST_RETRIES,
+        )
         response.raise_for_status()
         data = response.json()
         if not isinstance(data, list):
@@ -298,6 +324,7 @@ class SupabaseTable:
                 params={"on_conflict": on_conflict},
                 json=rows[start:start + 200],
                 timeout=60,
+                retries=self.client.SUPABASE_REST_RETRIES,
             )
             response.raise_for_status()
 
@@ -307,6 +334,7 @@ class SupabaseTable:
             headers={**self.client.headers, "Prefer": "return=representation"},
             json=payload,
             timeout=30,
+            retries=self.client.SUPABASE_INSERT_RETRIES,
         )
         response.raise_for_status()
         data = response.json()
@@ -319,6 +347,7 @@ class SupabaseTable:
             params={**filters, "select": "id"} if require_match else filters,
             json=payload,
             timeout=30,
+            retries=self.client.SUPABASE_REST_RETRIES,
         )
         response.raise_for_status()
         if require_match and not response.json():
@@ -332,6 +361,7 @@ class SupabaseTable:
             headers={**self.client.headers, "Prefer": "return=minimal"},
             params=filters,
             timeout=30,
+            retries=self.client.SUPABASE_REST_RETRIES,
         )
         response.raise_for_status()
 

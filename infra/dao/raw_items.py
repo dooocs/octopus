@@ -26,15 +26,28 @@ class RawItemsDao:
     def __init__(self, client: SupabaseRestClient):
         self.client = client
 
-    def record_collection(self, records: Sequence[RawItemRecord], *, importing: bool = False) -> int:
+    RECORD_BATCH_SIZE = 100
+
+    def record_collection(
+        self,
+        records: Sequence[RawItemRecord],
+        *,
+        importing: bool = False,
+        batch_size: int = RECORD_BATCH_SIZE,
+    ) -> int:
         if not records:
             return 0
-        count = self.client.rpc("octp_record_observations", {
-            "p_rows": [_payload(record) for record in records], "p_importing": importing,
-        })
-        if count != len(records):
-            raise RuntimeError(f"Supabase acknowledged {count} of {len(records)} collection rows")
-        return count
+        step = max(1, int(batch_size))
+        total = 0
+        for start in range(0, len(records), step):
+            chunk = records[start:start + step]
+            count = self.client.rpc("octp_record_observations", {
+                "p_rows": [_payload(record) for record in chunk], "p_importing": importing,
+            })
+            if count != len(chunk):
+                raise RuntimeError(f"Supabase acknowledged {count} of {len(chunk)} collection rows")
+            total += count
+        return total
 
     def upsert(self, record: RawItemRecord) -> int:
         return self.record_collection([record])

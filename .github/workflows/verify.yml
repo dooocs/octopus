@@ -81,3 +81,64 @@ jobs:
           psql -v ON_ERROR_STOP=1 -f supabase/migrations/20261206041630_octopus_legacy_raw_archives.sql
           psql -v ON_ERROR_STOP=1 -f tests/sql/raw_observations.sql
           psql -v ON_ERROR_STOP=1 -f tests/sql/observation_history.sql
+          psql -v ON_ERROR_STOP=1 -f sql/006_create_octp_scrape_runtime_tables.sql
+          psql -v ON_ERROR_STOP=1 -f sql/011_create_processing_tables.sql
+          psql -v ON_ERROR_STOP=1 -f supabase/migrations/20261207_fix_octp_scrape_tasks_stage_prune.sql
+          psql -v ON_ERROR_STOP=1 <<'SQL'
+          create table if not exists public.content_fetch_rules (
+            id uuid primary key default gen_random_uuid(),
+            enabled boolean not null default true,
+            rule_type text not null,
+            value text not null
+          );
+          create table if not exists public.scraper_configs (
+            id uuid primary key default gen_random_uuid(),
+            slug text not null,
+            scraper_type text not null,
+            content_type text,
+            enabled boolean not null default false,
+            priority int not null default 100,
+            config jsonb not null default '{}'::jsonb
+          );
+          alter table public.raw_items
+            add column if not exists scraper_slug text,
+            add column if not exists content_type text,
+            add column if not exists snapshot_date date,
+            add column if not exists original_url text,
+            add column if not exists title text,
+            add column if not exists source_type text,
+            add column if not exists source_name text,
+            add column if not exists author text,
+            add column if not exists author_url text,
+            add column if not exists raw_metrics jsonb,
+            add column if not exists extra jsonb,
+            add column if not exists published_at timestamptz,
+            add column if not exists created_at timestamptz not null default now(),
+            add column if not exists updated_at timestamptz;
+          alter table public.items_content
+            add column if not exists raw_body text,
+            add column if not exists enriched_body text;
+          create table if not exists public.processed_items (
+            item_id text not null,
+            snapshot_date date not null,
+            original_url text,
+            raw_title text,
+            source_name text,
+            primary key (item_id, snapshot_date)
+          );
+          create table if not exists public.item_enrichments (
+            id uuid primary key default gen_random_uuid(),
+            item_id text not null,
+            snapshot_date date not null,
+            enricher_name text not null,
+            data jsonb not null default '{}'::jsonb,
+            created_at timestamptz not null default now()
+          );
+          insert into public.octp_pipelines (slug, name, kind, enabled, input)
+          values ('aha_daily_handoff', 'Daily Handoff', 'aha_daily_handoff', true, '{"sources": {}}'::jsonb)
+          on conflict (slug) do nothing;
+          SQL
+          psql -v ON_ERROR_STOP=1 -f supabase/migrations/20261206130700_sync_source_collection.sql
+          psql -v ON_ERROR_STOP=1 -f supabase/migrations/20261206130821_import_sync_observations.sql
+          psql -v ON_ERROR_STOP=1 -f supabase/migrations/20261206132757_import_retained_sync_context.sql
+          psql -v ON_ERROR_STOP=1 -f supabase/migrations/20261206133051_preserve_collected_history_on_refresh.sql
