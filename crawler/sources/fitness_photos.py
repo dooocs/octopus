@@ -2,17 +2,19 @@
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta
 from pathlib import Path
+from email.utils import parsedate_to_datetime
+from time import sleep
 from urllib.parse import urlsplit
 from zoneinfo import ZoneInfo
 import json
 import re
 
 from lxml import html
+import requests
 
 from crawler.core.contracts import ChannelSpec, RawItem, SourceAdapterBase, SourceRecord
 from crawler.core.registry import register_adapter
 from crawler.sources.spec_helpers import STRING, STRING_ARRAY, default_input, input_schema
-from infra.gateways.http_transport import http_get
 
 ASSETS = Path(__file__).with_name("fitness_assets")
 CREATORS = {p["key"]: p for p in json.loads((ASSETS / "creators.json").read_text())}
@@ -28,12 +30,36 @@ def published(value):
     return stamp if stamp.tzinfo else stamp.replace(tzinfo=SHANGHAI)
 
 
+def retry_delay(header):
+    if not header:
+        return 3
+    if header.isdigit():
+        return int(header)
+    try:
+        release = parsedate_to_datetime(header)
+        return max(1, (release - datetime.now(release.tzinfo)).total_seconds() + 1)
+    except (TypeError, ValueError, OverflowError):
+        return None
+
+
 def page(url):
-    response = http_get(url, headers=PROFILE_HEADERS, timeout=18, retries=1)
-    response.raise_for_status()
-    if "text/html" not in response.headers.get("Content-Type", "") or len(response.content) > 6_000_000:
-        raise ValueError("unexpected author page response")
-    return html.fromstring(response.content, parser=html.HTMLParser(encoding="utf-8"))
+    for attempt in range(2):
+        with requests.get(url, headers=PROFILE_HEADERS, timeout=(6, 18), stream=True) as response:
+            if response.status_code not in (429, 500, 502, 503, 504) or attempt:
+                response.raise_for_status()
+                if "text/html" not in response.headers.get("Content-Type", ""):
+                    raise ValueError("unexpected author page response")
+                data = bytearray()
+                for chunk in response.iter_content(64 * 1024):
+                    data.extend(chunk)
+                    if len(data) > 6_000_000:
+                        raise ValueError("public page exceeds size limit")
+                return html.fromstring(bytes(data), parser=html.HTMLParser(encoding="utf-8"))
+            # A longer server-requested delay is deferred to a later scheduled collection.
+            delay = retry_delay(response.headers.get("Retry-After"))
+            if delay is None or delay > 25 or (response.status_code == 429 and not response.headers.get("Retry-After")):
+                response.raise_for_status()
+        sleep(delay)
 
 
 def listing(person):
@@ -146,14 +172,18 @@ class FitnessPhotos(SourceAdapterBase):
         people = [CREATORS[key] for key in config.input.source["creators"]]
         records = []
         failures = []
-        with ThreadPoolExecutor(max_workers=3) as pool:
-            futures = [(p, pool.submit(collect_creator, p, since, until)) for p in people]
+        with ThreadPoolExecutor(max_workers=3) as sina, ThreadPoolExecutor(max_workers=1) as instagram:
+            futures = []
+            for person in people:
+                pool = instagram if person["platform"] == "instagram" else sina
+                futures.append((person, pool.submit(collect_creator, person, since, until)))
             for person, future in futures:
                 try:
                     records.extend(future.result())
                 except Exception as exc:
                     failures.append(person["key"])
-                    print(f'::warning::{person["name"]}: could not read public posts ({type(exc).__name__})', flush=True)
+                    status = f"HTTP {exc.response.status_code}" if isinstance(exc, requests.HTTPError) and exc.response is not None else type(exc).__name__
+                    print(f'::warning::{person["name"]}: could not read public posts ({status})', flush=True)
         ctx.state["unavailable"] = failures
         return records
 

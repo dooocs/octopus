@@ -33,3 +33,18 @@ class FitnessPhotosTest(unittest.TestCase):
         self.assertTrue(suitable("Sunday tennis with friends"))
         rows = [{"author_id": "t", "source_published_date": stamp} for stamp in ("2026-12-09", "2026-11-01")]
         self.assertEqual(newest(rows)["t"], rows[0])
+
+    def test_honor_long_retry_after_without_reading_a_second_time(self):
+        import requests
+        from unittest.mock import MagicMock
+        from crawler.sources.fitness_photos import page, retry_delay
+        response = MagicMock()
+        response.__enter__.return_value = response
+        response.status_code = 429
+        response.headers = {"Retry-After": "300"}
+        response.raise_for_status.side_effect = requests.HTTPError(response=response)
+        with patch("crawler.sources.fitness_photos.requests.get", return_value=response) as get:
+            with self.assertRaises(requests.HTTPError):
+                page("https://www.instagram.com/chloe_t/")
+        self.assertEqual(get.call_count, 1)
+        self.assertEqual(retry_delay("5"), 5)
