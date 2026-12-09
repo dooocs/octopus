@@ -96,40 +96,11 @@ python -m scripts.global_scrape --continue-on-error --write-supabase
 
 ## Web Admin
 
-The React admin site lives in [`web/`](web/). It is a Vite app intended to be
-deployed to Vercel with `web` as the project root directory.
+[ahaAdmin](https://admin.amazingindex.com/?tab=octp-configs) manages collection sources, observations, logs, and pipelines. The legacy Vercel deployment in `web/` sends existing bookmarks to the unified console. Authentication starts on the admin domain.
 
-It uses Supabase Auth with GitHub OAuth, matching the existing `ahaAdmin`
-pattern. Configure the same consolidated Supabase project as the collector in
-`VITE_AHA_ALIYUN_SUPABASE_URL`, its publishable key in
-`VITE_AHA_ALIYUN_SUPABASE_PUBLISHABLE_KEY`, and the authorized administrator's
-UUID in `VITE_AHA_ALIYUN_OCTOPUS_USER_ID`. See [web/.env.example](web/.env.example).
+The shared channel catalog is `contracts/scraper_specs.json`. Regenerate it with `python -m scripts.export_scraper_specs` after changing an adapter and update the pinned copy in ahaAdmin.
 
-Supabase does not need a separate install step for this web app. Make sure the
-GitHub Auth provider is enabled, the Auth redirect URL allow list includes the
-Vercel domain and `http://localhost:5173`, and the Octopus admin tables
-`octp_item_types`, `octp_scraper_configs`, and `octp_scraper_logs` remain
-exposed with RLS policies that restrict reads/writes to the single allowed user.
-
-Local development:
-
-```bash
-cd web
-npm install
-npm run dev
-```
-
-Build verification:
-
-```bash
-cd web
-npm run build
-```
-
-The first screen groups all scraper configs by `item_type` on the left and shows
-the selected rows from `octp_scraper_configs` on the right. Creating or editing
-rows writes to the Supabase `octp_scraper_configs` table. Managed all-source runs
-use the trusted GitHub Action described below.
+**Weekly Sources** runs on Thursdays at 09:15 Asia/Shanghai. Each active weekly source gets one atomic receipt for its Monday–Sunday collection window. The reviewed photo channels archive credited images under `media/daily-break/`. Update the reviewed lists in ahaAdmin when their stock runs low. A regular all-source run leaves weekly channels for their own workflow.
 
 ## Global Scrape Action
 

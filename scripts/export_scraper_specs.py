@@ -11,7 +11,7 @@ if __package__ in (None, ""):
 from crawler.core.registry import export_specs
 
 
-DEFAULT_OUTPUT = Path("web/src/generated/scraper_specs.json")
+DEFAULT_OUTPUT = Path("contracts/scraper_specs.json")
 
 
 def export_scraper_specs(output: Path = DEFAULT_OUTPUT) -> Path:
