@@ -528,6 +528,95 @@
     "description": "DevHunt 本周 launch 榜（首页 Next.js 数据），按票数取尚未发过的 top N；同一工具 7 天内不重复。"
   },
   {
+    "scraper": "fitness_photos",
+    "label": "运动日常照片",
+    "group": "Social",
+    "default_source_type": "social",
+    "default_item_type": "post",
+    "input_schema_version": 1,
+    "input_schema": {
+      "type": "object",
+      "required": [
+        "source",
+        "fetch",
+        "filters",
+        "enrich"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "source": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "creators": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          }
+        },
+        "fetch": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "since": {
+              "type": "string"
+            }
+          }
+        },
+        "filters": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {}
+        },
+        "enrich": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "name"
+            ],
+            "properties": {
+              "name": {
+                "type": "string",
+                "enum": []
+              },
+              "when": {
+                "type": "string"
+              }
+            },
+            "additionalProperties": true
+          }
+        }
+      }
+    },
+    "default_input": {
+      "source": {
+        "creators": [
+          "fenhong-feifei",
+          "liu-genghong",
+          "emi-wong",
+          "larry-gao",
+          "yuqing",
+          "zoey-zhou",
+          "zoella-wang",
+          "chen-nuanyang",
+          "chloe-ting"
+        ]
+      },
+      "fetch": {
+        "since": ""
+      },
+      "filters": {},
+      "enrich": []
+    },
+    "required_secrets": [],
+    "supported_enrichers": [],
+    "rate_limit": {},
+    "description": "订阅指定运动创作者的原创图文，保留原帖时间。"
+  },
+  {
     "scraper": "github_releases",
     "label": "GitHub Releases",
     "group": "Code",
