@@ -49,6 +49,11 @@ class RawItemsDao:
             total += count
         return total
 
+    def seal_weekly(self, channel: str, day: str, records: Sequence[RawItemRecord]) -> int:
+        return int(self.client.rpc("octp_seal_weekly", {
+            "p_channel": channel, "p_date": day, "p_rows": [_payload(record) for record in records],
+        }))
+
     def upsert(self, record: RawItemRecord) -> int:
         return self.record_collection([record])
 

@@ -54,6 +54,7 @@ def _load_all() -> None:
     import crawler.sources.package_releases  # noqa: F401
     import crawler.sources.product_hunt  # noqa: F401
     import crawler.sources.reddit  # noqa: F401
+    import crawler.sources.reviewed_photos  # noqa: F401
     import crawler.sources.rss  # noqa: F401
     import crawler.sources.show_hn  # noqa: F401
     import crawler.sources.trustmrr  # noqa: F401

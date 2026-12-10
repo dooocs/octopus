@@ -98,6 +98,9 @@ def run_global_scrape(args: argparse.Namespace) -> int:
         if only or include_disabled:
             raise ValueError("A scheduled batch must run all enabled channels in its schedule")
         loaded = [c for c in loaded if c.get("collection_schedule") == schedule]
+    elif not only:
+        # A general all-source scrape must not spend a weekly channel's inventory.
+        loaded = [c for c in loaded if c.get("collection_schedule") != "weekly"]
     configs, skipped = split_supported_configs(loaded, list_types())
     if schedule and (not configs or skipped):
         raise ValueError(f"Incomplete {schedule} collection configuration: {len(configs)} runnable, {len(skipped)} unsupported")
@@ -156,6 +159,19 @@ def run_global_scrape(args: argparse.Namespace) -> int:
 
             try:
                 state = client.fetch_scraper_state(str(config.get("id"))) if config.get("id") else {}
+                weekly = config.get("collection_schedule") == "weekly"
+                photo_channel = config["scraper"] == "reviewed_photos"
+                if photo_channel and not weekly:
+                    raise ValueError("Reviewed photo inventory requires a weekly schedule")
+                if weekly:
+                    window = client.rpc("octp_weekly_status", {"p_channel": config["id"], "p_date": args.date})
+                    if window["sealed"] and args.write_supabase:
+                        _update_task_safe(client, task_id, {"status": "skipped", "stage": "done",
+                                                           "items_written": 0, "duration_ms": int((time.monotonic() - started) * 1000)})
+                        continue
+                    if photo_channel:
+                        state = {**state, "known_sources": window["known_sources"],
+                                 "archive_photos": bool(args.write_supabase)}
                 result = run_config(
                     config,
                     args.date,
@@ -180,7 +196,10 @@ def run_global_scrape(args: argparse.Namespace) -> int:
                 if jsonl_output:
                     jsonl_output.write(result.rows)
                 if supabase_output:
-                    written = supabase_output.write(result.rows)
+                    if weekly:
+                        written = supabase_output.write_weekly(config["id"], args.date, result.rows)
+                    else:
+                        written = supabase_output.write(result.rows)
 
                 duration_ms = int((time.monotonic() - started) * 1000)
                 total_items += len(result.rows)
@@ -190,7 +209,7 @@ def run_global_scrape(args: argparse.Namespace) -> int:
                 # the durable sink; a JSONL-only test run must not skip ahead.
                 if config.get("id") and not args.write_supabase:
                     print(f"  state not saved for {config['name']}: run without --write-supabase")
-                elif config.get("id"):
+                elif config.get("id") and not photo_channel and (not weekly or written > 0):
                     client.upsert_scraper_state(
                         {
                             "scraper_config_id": config.get("id"),
@@ -316,7 +335,7 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="With --only: also run those configs when disabled (manual test runs).",
     )
-    parser.add_argument("--schedule", choices=("daily",), help="Run the complete set of channels on this schedule.")
+    parser.add_argument("--schedule", choices=("daily", "weekly"), help="Run the complete set of channels on this schedule.")
     parser.add_argument("--write-supabase", action="store_true", help="Write crawler output to Supabase.")
     parser.add_argument("--continue-on-error", action="store_true", help="Continue after scraper failure.")
     parser.add_argument("--fail-on-error", action="store_true", help="Exit non-zero after all configs finish if failed.")

@@ -38,3 +38,6 @@ class SupabaseOutput:
         if not records:
             return 0
         return self.dao.raw_items.record_collection(records)
+
+    def write_weekly(self, channel: str, day: str, rows: list[dict[str, Any]]) -> int:
+        return self.dao.raw_items.seal_weekly(channel, day, [RawItemRecord.from_mapping(row) for row in rows])
