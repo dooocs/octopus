@@ -96,6 +96,8 @@ class FakeRawItems:
 
 
 class FakeLlm:
+    model = "deepseek-flash"
+
     def __init__(self) -> None:
         self.calls: list[tuple[str, str]] = []
 
@@ -111,7 +113,7 @@ class FakeLlm:
 
 
 def _deps(raw: FakeRawItems, tables: dict[str, FakeTable], llm: FakeLlm, enabled: bool = True, filter: dict | None = None) -> Deps:
-    pipeline_input = {"selector": {"sub_source_types": ["x_feed_accounts"], "window_hours": 24}, "llm": {"model": "m"}, "prompt_version": 1}
+    pipeline_input = {"selector": {"sub_source_types": ["x_feed_accounts"], "window_hours": 24}, "llm": {"model": "deepseek-flash"}, "prompt_version": 1}
     if filter is not None:
         pipeline_input["filter"] = filter
     tables.setdefault("octp_pipelines", FakeTable()).rows = [{
@@ -259,12 +261,12 @@ class FeedDigestTest(unittest.TestCase):
 
     def test_a_missing_key_fails_the_run(self) -> None:
         def no_key(cfg):
-            raise LlmError("KIMI_API_KEY is not set")
+            raise LlmError("DEEPSEEK_API_KEY is not set")
 
         tables: dict[str, FakeTable] = {}
         deps = _deps(FakeRawItems([_row("sama", "200", 5, "shipping")]), tables, FakeLlm())
         deps.llm = no_key
-        with self.assertRaisesRegex(LlmError, "KIMI_API_KEY"):
+        with self.assertRaisesRegex(LlmError, "DEEPSEEK_API_KEY"):
             run_pipeline("feed_digest", deps)
         self.assertEqual(tables["octp_pipeline_runs"].rows[0]["status"], "failed")
 
@@ -381,9 +383,9 @@ class FeedFilterTest(unittest.TestCase):
 
 class ChatClientTest(unittest.TestCase):
     def _client(self, handler) -> ChatClient:
-        with patch.dict(os.environ, {"KIMI_API_KEY": "k"}):
+        with patch.dict(os.environ, {"DEEPSEEK_API_KEY": "k"}):
             return ChatClient.from_config(
-                {"model": "kimi-k2.6", "extra_body": {"thinking": {"type": "disabled"}}},
+                {"model": "deepseek-flash", "extra_body": {"thinking": {"type": "disabled"}}},
                 transport=httpx.MockTransport(handler),
             )
 
@@ -400,9 +402,9 @@ class ChatClientTest(unittest.TestCase):
         self.assertEqual(client.complete("sys", "hi"), "你好")
         self.assertEqual(client.usage.to_dict(), {"calls": 1, "prompt_tokens": 10, "completion_tokens": 3})
         self.assertEqual(seen["thinking"], {"type": "disabled"})
-        self.assertEqual(seen["model"], "kimi-k2.6")
+        self.assertEqual(seen["model"], "deepseek-flash")
         self.assertEqual(seen["auth"], "Bearer k")
-        self.assertEqual(seen["url"], "https://api.moonshot.cn/v1/chat/completions")
+        self.assertEqual(seen["url"], "https://api.deepseek.com/chat/completions")
 
     def test_errors_raise_and_rate_limits_retry(self) -> None:
         client = self._client(lambda r: httpx.Response(400, text="bad model"))
@@ -414,9 +416,20 @@ class ChatClientTest(unittest.TestCase):
         with patch("infra.gateways.llm.time.sleep"):
             self.assertEqual(client.complete("s", "u"), "ok")
 
-        with patch.dict(os.environ, {"KIMI_API_KEY": ""}):
-            with self.assertRaisesRegex(LlmError, "KIMI_API_KEY is not set"):
-                ChatClient.from_config({"model": "m"})
+        with patch.dict(os.environ, {"DEEPSEEK_API_KEY": ""}):
+            with self.assertRaisesRegex(LlmError, "DEEPSEEK_API_KEY is not set"):
+                ChatClient.from_config({})
+
+    def test_feed_does_not_use_another_provider_or_credential(self) -> None:
+        with patch.dict(os.environ, {"DEEPSEEK_API_KEY": "test"}):
+            for config in (
+                {"base_url": "https://other.example"},
+                {"api_key_env": "PREVIOUS_API_KEY"},
+                {"model": "another-model"},
+            ):
+                with self.subTest(config=config), self.assertRaises(LlmError):
+                    ChatClient.from_config(config)
+            self.assertEqual(ChatClient.from_config({}).model, "deepseek-flash")
 
 
 class RawItemsReadTest(unittest.TestCase):

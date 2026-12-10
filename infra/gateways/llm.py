@@ -1,4 +1,4 @@
-"""OpenAI-compatible chat completions (Kimi by default) for the processing layer.
+"""DeepSeek chat completions for the processing layer.
 
 Every failure raises: a processing run must never publish a half-translated
 result as if it were complete.
@@ -13,8 +13,8 @@ from typing import Any
 
 import httpx
 
-DEFAULT_BASE_URL = "https://api.moonshot.cn/v1"
-DEFAULT_API_KEY_ENV = "KIMI_API_KEY"
+DEFAULT_BASE_URL = "https://api.deepseek.com"
+DEFAULT_API_KEY_ENV = "DEEPSEEK_API_KEY"
 
 
 class LlmError(RuntimeError):
@@ -36,7 +36,6 @@ class ChatClient:
     model: str
     base_url: str = DEFAULT_BASE_URL
     api_key: str = ""
-    # Extra request fields, e.g. {"thinking": {"type": "disabled"}} for Kimi K2.x.
     extra_body: dict[str, Any] = field(default_factory=dict)
     timeout: float = 120.0
     max_attempts: int = 3
@@ -45,16 +44,20 @@ class ChatClient:
 
     @classmethod
     def from_config(cls, llm: dict[str, Any], *, transport: httpx.BaseTransport | None = None) -> "ChatClient":
-        key_env = str(llm.get("api_key_env") or DEFAULT_API_KEY_ENV)
-        api_key = os.environ.get(key_env, "").strip()
+        base_url = str(llm.get("base_url") or DEFAULT_BASE_URL).rstrip("/")
+        if base_url not in (DEFAULT_BASE_URL, f"{DEFAULT_BASE_URL}/v1"):
+            raise LlmError("llm.base_url must point to the official DeepSeek API")
+        if llm.get("api_key_env") not in (None, "", DEFAULT_API_KEY_ENV):
+            raise LlmError(f"llm.api_key_env must be {DEFAULT_API_KEY_ENV}")
+        api_key = os.environ.get(DEFAULT_API_KEY_ENV, "").strip()
         if not api_key:
-            raise LlmError(f"{key_env} is not set")
-        model = str(llm.get("model") or "").strip()
-        if not model:
-            raise LlmError("llm.model is required")
+            raise LlmError(f"{DEFAULT_API_KEY_ENV} is not set")
+        model = str(llm.get("model") or "deepseek-flash").strip()
+        if not model.startswith("deepseek-"):
+            raise LlmError("llm.model must be a DeepSeek model")
         return cls(
             model=model,
-            base_url=str(llm.get("base_url") or DEFAULT_BASE_URL).rstrip("/"),
+            base_url=base_url,
             api_key=api_key,
             extra_body=dict(llm.get("extra_body") or {}),
             transport=transport,
@@ -62,10 +65,11 @@ class ChatClient:
 
     def complete(self, system: str, user: str, *, max_tokens: int = 2000) -> str:
         payload = {
+            "thinking": {"type": "disabled"},
+            **self.extra_body,
             "model": self.model,
             "messages": [{"role": "system", "content": system}, {"role": "user", "content": user}],
             "max_tokens": max_tokens,
-            **self.extra_body,
         }
         last: Exception | None = None
         with httpx.Client(timeout=self.timeout, transport=self.transport) as client:

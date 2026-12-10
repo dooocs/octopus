@@ -137,8 +137,9 @@ values (
   jsonb_build_object(
     'selector', jsonb_build_object('sub_source_types', jsonb_build_array('x_feed_accounts'), 'window_hours', 24),
     'llm', jsonb_build_object(
-      'model', 'kimi-k2.6',
-      'base_url', 'https://api.moonshot.cn/v1',
+      'model', 'deepseek-flash',
+      'base_url', 'https://api.deepseek.com',
+      'api_key_env', 'DEEPSEEK_API_KEY',
       'extra_body', jsonb_build_object('thinking', jsonb_build_object('type', 'disabled'))
     ),
     'prompt_version', 1

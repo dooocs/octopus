@@ -94,7 +94,7 @@ npm run build
   historical importer uses a read-only legacy database account.
 - Frontend code under `web/` must only use publishable Supabase values. Never
   expose service-role or secret keys through Vite environment variables.
-- Optional provider secrets include `GH_MODELS_TOKEN`, `KIMI_API_KEY`,
+- Optional provider secrets include `GH_MODELS_TOKEN`, `DEEPSEEK_API_KEY`,
   `OSS_ACCESS_KEY_ID`, `OSS_ACCESS_KEY_SECRET`, `TWITTERAPI_IO_KEY`, and
   `PRODUCTHUNT_TOKEN`.
 

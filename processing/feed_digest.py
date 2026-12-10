@@ -380,7 +380,7 @@ def run_feed_digest(config: PipelineConfig, deps: Deps) -> dict[str, Any]:
         "translations_reused": reused,
         "no_translation_needed": skipped,
         "failed": len(errors),
-        "llm": llm.usage.to_dict() if llm is not None else {"calls": 0},
+        "llm": {**llm.usage.to_dict(), "model": llm.model} if llm is not None else {"calls": 0},
     }
     if errors:
         summary["errors"] = errors[:20]
