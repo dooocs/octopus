@@ -1,50 +1,95 @@
+import hashlib
+import io
+import json
 import unittest
-from datetime import datetime
-from unittest.mock import patch
+from datetime import timedelta
+from unittest.mock import MagicMock, patch
 
-from crawler.sources.fitness_photos import CREATORS, SHANGHAI, collect_creator, published, suitable
-from scripts.collect_fitness import configuration, newest, photo_bytes, projection, seed_rows
+import requests
+from lxml import html
+from PIL import Image
+
+from crawler.sources.fitness_photos import CREATORS, collect_creator, page, parse_instagram, parse_sina, published
+from scripts.collect_fitness import configuration, projection, raw_snapshot, store_photo
 
 
 class FitnessPhotosTest(unittest.TestCase):
-    def test_approved_photos_have_distinct_originals_and_immutable_media(self):
-        day = "2026-12-09"
-        rows = seed_rows(configuration(day), day)
-        self.assertEqual(len({row["url"] for row in rows}), 9)
-        for row in rows:
-            path, post = projection(row, *photo_bytes(row))
-            self.assertEqual(path.split("/")[-1], CREATORS[row["author_id"]]["image"])
-            self.assertEqual(post["updated_at"], row["source_published_date"])
-            self.assertEqual(post["media"][0]["published"], CREATORS[row["author_id"]]["published"])
-            self.assertTrue(post["media"][0]["alt"])
+    def test_sina_reads_author_paragraphs_and_original_gallery_in_order(self):
+        person = {"account": "me"}
+        doc = html.fromstring('''<div><div class="user-info"><b class="username">me</b><i class="pub-time">26-12-10 08:00</i></div>
+          <article class="article-content"><p>第一行  <a>#标签</a><br><br>第二行<img alt="[笑]"></p>
+          <div class="image-grid"><img src="http://wx1.sinaimg.cn/middle/a.jpg"><img src="https://wx2.sinaimg.cn/middle/b.jpg"></div>
+          <div>无关的推荐和评论</div></article></div>''')
+        post = parse_sina(person, "1", doc)
+        self.assertEqual(post["caption"], "第一行  #标签\n\n第二行[笑]")
+        self.assertEqual([p["url"] for p in post["photos"]], ["https://wx1.sinaimg.cn/middle/a.jpg", "https://wx2.sinaimg.cn/middle/b.jpg"])
+        self.assertIsNone(parse_sina({"account": "another"}, "1", doc))
 
-    def test_pinned_old_posts_and_future_dates_are_skipped(self):
+    def test_instagram_reads_full_owner_caption_and_all_children(self):
+        text = '  Good day!  🌞\n\n' + "x" * 400 + '\n#workout @author'
+        person = {"account": "athlete"}
+        pics = [{"media_type": 1, "image_versions2": {"candidates": [{"url": f"https://test.cdninstagram.com/{i}.jpg"}]}} for i in range(3)]
+        media = {"code": "code", "user": {"username": "athlete"}, "media_type": 8, "taken_at": 1795859454,
+                 "caption": {"text": text}, "carousel_media": pics}
+        doc = html.fromstring('<html><head><meta property="og:url" content="https://www.instagram.com/athlete/p/code/">'
+                              '<meta property="og:description" content="truncated copy…"></head><body>'
+                              '<script type="application/json">' + json.dumps({"media": media}) + '</script></body></html>')
+        post = parse_instagram(person, "code", doc)
+        self.assertEqual(post["caption"], text)
+        self.assertEqual(len(post["photos"]), 3)
+        self.assertEqual(post["photos"][2]["url"], "https://test.cdninstagram.com/2.jpg")
+        self.assertIsNone(parse_instagram({"account": "other"}, "code", doc))
+
+    def test_all_nine_existing_posts_are_complete_without_publishing_archive_fillers(self):
+        config = configuration("2026-12-09T23:45:00+08:00")
+        self.assertEqual(len(CREATORS), 9)
+        self.assertEqual(sum(len(p["photos"]) for p in CREATORS.values()), 62)
+        for person in CREATORS.values():
+            row = raw_snapshot(config, person, person, "2026-12-10")
+            media = [{"type": "photo", "url": p["sha256"], "width": p["width"], "height": p["height"]} for p in person["photos"]]
+            post = projection(row, media)
+            self.assertEqual(post["text_original"], person["caption"])
+            self.assertEqual(post["text_zh"], "")
+            self.assertEqual(post["published_at"], row["source_published_date"])
+            self.assertEqual(post["media"][0]["body_format"], "author_original")
+            since = published("2026-12-10T00:00+08:00")
+            with patch("crawler.sources.fitness_photos.listing", return_value=[("archive", "2025-09-18 08:00")]), patch(
+                    "crawler.sources.fitness_photos.source_photo") as fetch:
+                self.assertEqual(collect_creator(person, since, since + timedelta(hours=8)), [])
+                fetch.assert_not_called()
+
+    def test_separate_new_posts_from_same_creator_are_kept(self):
         person = CREATORS["chen-nuanyang"]
-        entries = [("old", "2025-12-01", "去健身房"), ("new", "2026-12-09 14:00", "去健身房"),
-                   ("future", "2027-12-01", "去健身房"), ("ad", "2026-12-09 12:00", "下单健身器材")]
-        photo = {**person, "published": "2026-12-09T14:00+08:00", "photo_url": "https://t.sinaimg.cn/photo.jpg"}
-        with patch("crawler.sources.fitness_photos.listing", return_value=entries), patch(
-                "crawler.sources.fitness_photos.source_photo", return_value=photo) as fetch:
-            found = collect_creator(person, published("2026-12-08"), datetime(2026, 12, 9, 20, tzinfo=SHANGHAI))
-        self.assertEqual(len(found), 1)
-        fetch.assert_called_once_with(person, "new")
-        self.assertFalse(suitable("gym tutorial"))
-        self.assertFalse(suitable("跟练动作分解"))
-        self.assertTrue(suitable("Sunday tennis with friends"))
-        rows = [{"author_id": "t", "source_published_date": stamp} for stamp in ("2026-12-09", "2026-11-01")]
-        self.assertEqual(newest(rows)["t"], rows[0])
+        entries = [("01", "2026-12-10 08:00"), ("02", "2026-12-10 08:01")]
+        def original(_person, key):
+            return {**person, "source": "https://www.sina.cn/news/detail/" + key + ".html",
+                    "caption": "☀️", "published": "2026-12-10T08:01+08:00"}
+        with patch("crawler.sources.fitness_photos.listing", return_value=entries), patch("crawler.sources.fitness_photos.source_photo", original):
+            rows = collect_creator(person, published("2026-12-09"), published("2026-12-11"))
+        self.assertEqual(len({r.url for r in rows}), 2)
+
+    def test_archives_exact_source_bytes(self):
+        buf = io.BytesIO()
+        Image.new("RGB", (145, 225), "#284748").save(buf, "JPEG", quality=94, comment=b"unchanged")
+        data = buf.getvalue()
+        bucket = MagicMock()
+        bucket.object_exists.return_value = False
+        reply = MagicMock()
+        reply.__enter__.return_value = reply
+        reply.iter_content.return_value = [data]
+        with patch("scripts.collect_fitness.http_get", return_value=reply):
+            media = store_photo(bucket, {"url": "https://wx1.sinaimg.cn/a.jpg"}, "https://www.sina.cn/news/detail/1.html")
+        self.assertTrue(media["url"].endswith(hashlib.sha256(data).hexdigest() + ".jpg"))
+        self.assertEqual(bucket.put_object.call_args.args[1], data)
+        self.assertEqual((media["width"], media["height"]), (145, 225))
 
     def test_honor_long_retry_after_without_reading_a_second_time(self):
-        import requests
-        from unittest.mock import MagicMock
-        from crawler.sources.fitness_photos import page, retry_delay
-        response = MagicMock()
-        response.__enter__.return_value = response
-        response.status_code = 429
-        response.headers = {"Retry-After": "300"}
-        response.raise_for_status.side_effect = requests.HTTPError(response=response)
-        with patch("crawler.sources.fitness_photos.requests.get", return_value=response) as get:
+        reply = MagicMock()
+        reply.__enter__.return_value = reply
+        reply.status_code = 429
+        reply.headers = {"Retry-After": "300"}
+        reply.raise_for_status.side_effect = requests.HTTPError(response=reply)
+        with patch("crawler.sources.fitness_photos.requests.get", return_value=reply) as get:
             with self.assertRaises(requests.HTTPError):
                 page("https://www.instagram.com/chloe_t/")
         self.assertEqual(get.call_count, 1)
-        self.assertEqual(retry_delay("5"), 5)
