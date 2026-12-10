@@ -9,8 +9,9 @@ import requests
 from lxml import html
 from PIL import Image
 
-from crawler.sources.fitness_photos import CREATORS, collect_creator, page, parse_instagram, parse_sina, published
-from scripts.collect_fitness import configuration, projection, raw_snapshot, store_photo
+from crawler.core.contracts import RunContext, ScraperConfig
+from crawler.sources.fitness_photos import CREATORS, SUBSCRIPTIONS, FitnessPhotos, collect_creator, page, parse_instagram, parse_sina, published
+from scripts.collect_fitness import configuration, enroll_subscriptions, main, projection, raw_snapshot, store_photo
 
 
 class FitnessPhotosTest(unittest.TestCase):
@@ -42,9 +43,10 @@ class FitnessPhotosTest(unittest.TestCase):
 
     def test_all_nine_existing_posts_are_complete_without_publishing_archive_fillers(self):
         config = configuration("2026-12-09T23:45:00+08:00")
-        self.assertEqual(len(CREATORS), 9)
-        self.assertEqual(sum(len(p["photos"]) for p in CREATORS.values()), 62)
-        for person in CREATORS.values():
+        originals = [p for p in CREATORS.values() if "source" in p]
+        self.assertEqual(len(originals), 9)
+        self.assertEqual(sum(len(p["photos"]) for p in originals), 62)
+        for person in originals:
             row = raw_snapshot(config, person, person, "2026-12-10")
             media = [{"type": "photo", "url": p["sha256"], "width": p["width"], "height": p["height"]} for p in person["photos"]]
             post = projection(row, media)
@@ -57,6 +59,47 @@ class FitnessPhotosTest(unittest.TestCase):
                     "crawler.sources.fitness_photos.source_photo") as fetch:
                 self.assertEqual(collect_creator(person, since, since + timedelta(hours=8)), [])
                 fetch.assert_not_called()
+
+    def test_enrollment_is_atomic_and_respects_later_admin_removals(self):
+        row = {**configuration("2026-12-01T00:00+08:00"), "id": "fitness", "updated_date": "revision"}
+        row["input"]["source"] = {"creators": ["chen-nuanyang"]}
+        previous = row["input"]["fetch"]["since"]
+        now = published("2026-12-10T10:03+08:00")
+        configs = MagicMock()
+        result = enroll_subscriptions(configs, row, now)
+        settings = result["input"]
+        self.assertEqual(settings["source"]["creators"], ["chen-nuanyang", *SUBSCRIPTIONS])
+        self.assertEqual(settings["fetch"], {"since": previous, "enrolled_at": dict.fromkeys(SUBSCRIPTIONS, now.isoformat())})
+        configs.update.assert_called_once_with({"id": "eq.fitness", "updated_date": "eq.revision"}, {"input": settings}, require_match=True)
+        settings["source"]["creators"].remove("tanshui-wu")
+        self.assertIs(enroll_subscriptions(configs, result, now + timedelta(days=1)), result)
+        self.assertEqual(configs.update.call_count, 1)
+
+    def test_daily_window_respects_enrollment_and_individual_checkpoints(self):
+        settings = configuration("2025-01-01T00:00+08:00")
+        keys = ["chen-nuanyang", "tanshui-wu", "shiying-vivi"]
+        settings["input"]["source"] = {"creators": keys}
+        enrolled = "2026-12-01T12:35:03+08:00"
+        advanced = "2026-12-02T08:20:00+08:00"
+        settings["input"]["fetch"]["enrolled_at"] = dict.fromkeys(keys[1:], enrolled)
+        ctx = RunContext("2026-12-04", state={"checked_through": {"shiying-vivi": advanced}})
+        with patch("crawler.sources.fitness_photos.collect_creator", return_value=[]) as collect:
+            self.assertEqual(FitnessPhotos().discover(ctx, ScraperConfig.from_mapping(settings)), [])
+        self.assertEqual({c.args[0]["key"]: c.args[1] for c in collect.call_args_list},
+                         dict(zip(keys, map(published, [settings["input"]["fetch"]["since"], enrolled, advanced]))))
+
+    def test_bootstrap_does_not_create_cards_for_subscription_only_profiles(self):
+        row = {**configuration("2026-12-01T00:00+08:00"), "id": "fitness", "updated_date": "revision"}
+        row["input"]["source"] = {"creators": list(SUBSCRIPTIONS)}
+        configs, posts = MagicMock(), MagicMock()
+        configs.select.return_value = [row]
+        posts.select.return_value = []
+        with patch("sys.argv", ["collect_fitness", "--bootstrap"]), patch("scripts.collect_fitness.SupabaseRestClient.from_env"), \
+                patch("scripts.collect_fitness.SupabaseTable", side_effect=[configs, posts]), \
+                patch("scripts.collect_fitness._get_bucket"), patch("scripts.collect_fitness.archive_row") as archive:
+            main()
+        archive.assert_not_called()
+        posts.upsert.assert_not_called()
 
     def test_separate_new_posts_from_same_creator_are_kept(self):
         person = CREATORS["chen-nuanyang"]

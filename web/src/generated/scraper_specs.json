@@ -562,6 +562,12 @@
           "properties": {
             "since": {
               "type": "string"
+            },
+            "enrolled_at": {
+              "type": "object",
+              "additionalProperties": {
+                "type": "string"
+              }
             }
           }
         },
@@ -602,7 +608,11 @@
           "zoey-zhou",
           "zoella-wang",
           "chen-nuanyang",
-          "chloe-ting"
+          "chloe-ting",
+          "tanshui-wu",
+          "shiying-vivi",
+          "angela-waiwai",
+          "muqi-miya"
         ]
       },
       "fetch": {

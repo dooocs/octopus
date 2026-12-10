@@ -11,7 +11,7 @@ from PIL import Image
 from crawler.core.contracts import RunContext, ScraperConfig
 from crawler.core.runner import run_config
 from crawler.outputs import SupabaseOutput
-from crawler.sources.fitness_photos import CREATORS, SHANGHAI, FitnessPhotos, photo_record, published, source_photo
+from crawler.sources.fitness_photos import CREATORS, SHANGHAI, SUBSCRIPTIONS, FitnessPhotos, photo_record, published, source_photo
 from infra.gateways.http_transport import http_get
 from infra.gateways.oss import _get_bucket, media_url
 from infra.supabase import CONFIG_TABLE, SupabaseRestClient, SupabaseTable, runtime_config_from_row
@@ -27,6 +27,27 @@ def configuration(since):
     return {"name": "运动日常 · 照片", "scraper": "fitness_photos", "enabled": True, "source_type": "social",
             "sub_source_type": SLUG, "item_type": "post", "input_schema_version": 1,
             "input": {**FitnessPhotos.spec.default_input, "fetch": {"since": since}}}
+
+
+def enroll_subscriptions(configs, row, now):
+    settings = row["input"]
+    source, fetch = settings["source"], settings["fetch"]
+    enrolled_at = fetch.get("enrolled_at", {})
+    pending = [key for key in SUBSCRIPTIONS if key not in enrolled_at]
+    if not pending:
+        return row
+    # Store the start times and enable the accounts in the same guarded update.
+    # Keeping these dates also respects later removals from the active creator list.
+    creators = list(dict.fromkeys([*source["creators"], *pending]))
+    settings = {
+        **settings,
+        "source": {**source, "creators": creators},
+        "fetch": {**fetch, "enrolled_at": {**enrolled_at, **dict.fromkeys(pending, now.isoformat())}},
+    }
+    configs.update({"id": f"eq.{row['id']}", "updated_date": f"eq.{row['updated_date']}"},
+                   {"input": settings}, require_match=True)
+    print(f"Enrolled {', '.join(pending)} from {now.isoformat()}. Active creator subscriptions: {len(creators)}", flush=True)
+    return {**row, "input": settings}
 
 
 def native_id(url):
@@ -125,7 +146,8 @@ def main():
         print("Fitness subscription paused")
         emit_changed(False)
         return
-    config = runtime_config_from_row(matches[0])
+    row = enroll_subscriptions(configs, matches[0], now) if args.bootstrap else matches[0]
+    config = runtime_config_from_row(row)
     day = now.date().isoformat()
     table = SupabaseTable(client, "proc_feed_posts")
     pointers = {p["id"]: p for p in table.select({"select": POST_COLUMNS, "id": "like.fitness:*", "limit": "100"})}
@@ -145,7 +167,11 @@ def main():
                 continue
             try:
                 person = CREATORS[key]
-                original = person if not existing or existing["url"] == person["source"] else source_photo(person, native_id(existing["url"]))
+                if not existing and "source" not in person:
+                    continue
+                original = person
+                if existing and existing["url"] != person.get("source"):
+                    original = source_photo(person, native_id(existing["url"]))
                 if not original or (existing and original["source"] != existing["url"]):
                     raise ValueError("could not verify current post")
                 post = archive_row(raw_snapshot(config, person, original, day), client, bucket)
