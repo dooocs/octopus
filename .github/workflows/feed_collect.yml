@@ -40,7 +40,6 @@ jobs:
       OSS_ACCESS_KEY_ID: ${{ secrets.OSS_ACCESS_KEY_ID }}
       OSS_ACCESS_KEY_SECRET: ${{ secrets.OSS_ACCESS_KEY_SECRET }}
       TWITTERAPI_IO_KEY: ${{ secrets.TWITTERAPI_IO_KEY }}
-      KIMI_API_KEY: ${{ secrets.KIMI_API_KEY }}
 
     steps:
       - name: Checkout
@@ -69,6 +68,8 @@ jobs:
           grep -E 'twitter_feed (window|media)' collect.log | head -4 | sed 's/^ */::notice::/' || true
 
       - name: Process the feed (translation)
+        env:
+          DEEPSEEK_API_KEY: ${{ secrets.DEEPSEEK_API_KEY }}
         # Reads the last 24 hours of observations, so a failed hour is repaired by
         # the next run. A no-op while the feed_digest pipeline is disabled.
         if: github.event_name == 'schedule' || inputs.write_supabase

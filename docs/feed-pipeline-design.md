@@ -151,7 +151,7 @@ load pipeline config → select inputs → steps… → write outputs → record
 | --- | --- |
 | select | 读取 `x_feed_accounts`、发布时间在最近 24 小时内的 `raw_items` |
 | thread_merge | 按 `conversation_id` 合并同一作者的 thread，以第一条的时间为准 |
-| translate | 每条或每个 thread 生成忠实的中文翻译（Kimi，`KIMI_API_KEY`），段落与原文一一对应，保留原文。原文已是中文、或去掉链接和 @ 后没有文字的帖子不调用模型，`text_zh` 存空串 |
+| translate | 每条或每个 thread 生成忠实的中文翻译（DeepSeek Flash，`DEEPSEEK_API_KEY`），段落与原文一一对应，保留原文。原文已是中文、或去掉链接和 @ 后没有文字的帖子不调用模型，`text_zh` 存空串 |
 | write | 写入 `proc_feed_posts`（带博主昵称和头像）；单条翻译失败不影响其他帖子，失败的这条不写入、下次重试，本次运行记为 partial 并让 workflow 失败；超出 24 小时的数据保留在表里，只是不再展示 |
 | notify | 有变化时向 ahaIndex2 发送 `repository_dispatch: feed-updated` |
 
@@ -248,5 +248,5 @@ create index on public.proc_feed_posts (author, updated_at desc);
 | 项 | 估算 |
 | --- | --- |
 | twitterapi.io | 每月几美元：每天 20 次 × 1～2 个请求，加上返回的原创推文，以及服务端过滤不掉的回复 |
-| Kimi 翻译 | 只处理新内容，按每天约 100～200 条推文估算，量级很小（以实际 token 统计为准） |
+| DeepSeek 翻译 | 只处理新内容，按每天约 100～200 条推文估算，量级很小（以实际 token 统计为准） |
 | OSS 和 CDN | 图片按内容去重，量级很小 |

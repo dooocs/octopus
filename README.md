@@ -141,7 +141,7 @@ Provider secrets reused from `ahaIndexSync` where applicable:
 
 ```bash
 GH_MODELS_TOKEN=
-KIMI_API_KEY=
+DEEPSEEK_API_KEY=
 OSS_ACCESS_KEY_ID=
 OSS_ACCESS_KEY_SECRET=
 TWITTERAPI_IO_KEY=
