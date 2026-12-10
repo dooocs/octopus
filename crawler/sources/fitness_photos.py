@@ -17,7 +17,15 @@ from crawler.core.registry import register_adapter
 from crawler.sources.spec_helpers import STRING, STRING_ARRAY, default_input, input_schema
 
 ASSETS = Path(__file__).with_name("fitness_assets")
-CREATORS = {p["key"]: p for p in json.loads((ASSETS / "creators.json").read_text())}
+
+
+def load_creators(filename):
+    profiles = json.loads((ASSETS / filename).read_text(encoding="utf-8"))
+    return {person["key"]: person for person in profiles}
+
+
+SUBSCRIPTIONS = load_creators("subscriptions.json")
+CREATORS = {**load_creators("creators.json"), **SUBSCRIPTIONS}
 SHANGHAI = ZoneInfo("Asia/Shanghai")
 EXCLUDE = re.compile(r"教程|讲解|怎么练|动作分解|跟练|纠正|教学|优惠|抽奖|购买|领券|下单|链接在|转发微博|sponsored|discount|promo code|how to|tutorial|link in bio|paid partnership|#ad\b", re.I)
 PROFILE_HEADERS = {"User-Agent": "AmazingIndex/1.0 (+https://www.amazingindex.com/about)", "Accept": "text/html"}
@@ -218,7 +226,9 @@ def collect_creator(person, since, until):
 class FitnessPhotos(SourceAdapterBase):
     spec = ChannelSpec(
         scraper="fitness_photos", label="运动日常照片", group="Social", default_source_type="social", default_item_type="post",
-        input_schema_version=1, input_schema=input_schema(source={"creators": STRING_ARRAY}, fetch={"since": STRING}),
+        input_schema_version=1, input_schema=input_schema(source={"creators": STRING_ARRAY}, fetch={
+            "since": STRING, "enrolled_at": {"type": "object", "additionalProperties": STRING},
+        }),
         default_input=default_input(source={"creators": list(CREATORS)}, fetch={"since": ""}),
         description="订阅指定运动创作者的原创图文，保留原帖时间。",
     )
@@ -227,6 +237,7 @@ class FitnessPhotos(SourceAdapterBase):
         until = datetime.now(SHANGHAI)
         start = config.input.fetch.get("since")
         enrolled = published(start) if start else until - timedelta(days=1)
+        joined = config.input.fetch.get("enrolled_at", {})
         cursors = ctx.state.get("checked_through", {})
         people = [CREATORS[key] for key in config.input.source["creators"]]
         records = []
@@ -235,8 +246,9 @@ class FitnessPhotos(SourceAdapterBase):
             futures = []
             for person in people:
                 pool = instagram if person["platform"] == "instagram" else sina
-                last = cursors.get(person["key"])
-                since = max(enrolled, published(last)) if last else enrolled
+                key = person["key"]
+                bounds = [published(value) for value in (joined.get(key), cursors.get(key)) if value]
+                since = max([enrolled, *bounds])
                 futures.append((person, pool.submit(collect_creator, person, since, until)))
             for person, future in futures:
                 try:
