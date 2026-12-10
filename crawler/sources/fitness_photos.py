@@ -1,6 +1,6 @@
-"""Read original photo posts from the enrolled Sina and Instagram profiles."""
+"""Read and attribute original photo posts from the enrolled public profiles."""
 from concurrent.futures import ThreadPoolExecutor
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from email.utils import parsedate_to_datetime
 from time import sleep
@@ -19,7 +19,6 @@ from crawler.sources.spec_helpers import STRING, STRING_ARRAY, default_input, in
 ASSETS = Path(__file__).with_name("fitness_assets")
 CREATORS = {p["key"]: p for p in json.loads((ASSETS / "creators.json").read_text())}
 SHANGHAI = ZoneInfo("Asia/Shanghai")
-ACTIVITY = re.compile(r"健身|运动|球场|球馆|打球|打卡跑|跑步|晨跑|夜跑|训练日|铁馆|撸铁|举铁|练腿|练背|练肩|力量训练|徒步|爬山|网球|羽毛球|匹克球|橄榄球|骑行|瑜伽|普拉提|游泳|gym|workout|training|tennis|pilates|hiking|morning run|running|lifting|fitness", re.I)
 EXCLUDE = re.compile(r"教程|讲解|怎么练|动作分解|跟练|纠正|教学|优惠|抽奖|购买|领券|下单|链接在|转发微博|sponsored|discount|promo code|how to|tutorial|link in bio|paid partnership|#ad\b", re.I)
 PROFILE_HEADERS = {"User-Agent": "AmazingIndex/1.0 (+https://www.amazingindex.com/about)", "Accept": "text/html"}
 IG_DATE = r"([A-Za-z]+ \d{1,2}, \d{4})"
@@ -62,97 +61,156 @@ def page(url):
         sleep(delay)
 
 
+def json_objects(value):
+    if isinstance(value, dict):
+        yield value
+        for child in value.values():
+            yield from json_objects(child)
+    elif isinstance(value, list):
+        for child in value:
+            yield from json_objects(child)
+
+
+def public_media_objects(doc, needle):
+    for script in doc.xpath('//script[@type="application/json"]/text()'):
+        if needle not in script:
+            continue
+        try:
+            data = json.loads(script)
+        except ValueError:
+            continue
+        for item in json_objects(data):
+            if item.get("code") and item.get("media_type") and isinstance(item.get("user"), dict):
+                yield item
+
+
 def listing(person):
     doc = page(person["profile"])
+    account = person["account"]
     if person["platform"] == "sina":
         links = doc.xpath('//a[@class="post-link"]')
-        if not any(a.xpath('.//*[@class="uname"]/text()') == [person["account"]] for a in links):
-            raise ValueError("public timeline did not identify the enrolled author")
+        if not any(a.xpath('.//*[@class="uname"]/text()') == [account] for a in links):
+            raise ValueError("author timeline unavailable")
         for link in links:
-            if link.xpath('.//*[@class="uname"]/text()') != [person["account"]] or link.xpath('.//*[@class="post-repost"]'):
+            if link.xpath('.//*[@class="uname"]/text()') != [account] or link.xpath('.//*[@class="post-repost"]'):
                 continue
             match = re.fullmatch(r"/news/detail/(\d+)\.html", link.get("href", ""))
             stamp = "".join(link.xpath('.//*[@class="time"]/text()')).strip()
             if match and re.fullmatch(r"\d{4}-\d\d-\d\d \d\d:\d\d", stamp):
-                yield match[1], stamp, "".join(link.xpath('.//*[@class="post-text"]//text()'))
+                yield match[1], stamp
         return
+    owned = {}
+    for media in public_media_objects(doc, account):
+        if media["user"].get("username") == account and media["media_type"] in (1, 8) and media.get("taken_at"):
+            owned[media["code"]] = datetime.fromtimestamp(media["taken_at"], timezone.utc).isoformat()
+    if f"(@{account})" in "".join(doc.xpath('//meta[@property="og:title"]/@content')).lower():
+        for link in doc.xpath('//a[.//img]'):
+            match = re.fullmatch(rf"/{re.escape(account)}/p/([\w-]+)/", link.get("href", ""))
+            if match:
+                alt = "".join(link.xpath('.//img/@alt'))
+                date_match = re.search(r"\bon " + IG_DATE, alt, re.I)
+                day = datetime.strptime(date_match[1], "%B %d, %Y").date().isoformat() if date_match else None
+                owned.setdefault(match[1], day)
+    if not owned:
+        raise ValueError("public Instagram timeline unavailable")
+    yield from owned.items()
+
+
+def visible_text(node):
+    # Preserve intentional line breaks, inline mentions, hashtags and emoji alt text.
+    if node.tag == "br":
+        return "\n"
+    if node.tag == "img":
+        return node.get("alt", "")
+    return (node.text or "") + "".join(visible_text(child) + (child.tail or "") for child in node if isinstance(child.tag, str))
+
+
+def trusted_image(url, platform):
+    parts = urlsplit(url)
+    suffixes = (".sinaimg.cn",) if platform == "sina" else (".cdninstagram.com", ".fbcdn.net")
+    return parts.scheme == "https" and bool(parts.hostname and parts.hostname.endswith(suffixes))
+
+
+def parse_sina(person, post_id, doc):
+    owner = "".join(doc.xpath('//*[@class="user-info"]//*[@class="username"]//text()')).strip()
+    if not owner:
+        raise ValueError("public Sina post unavailable")
+    if owner != person["account"]:
+        return None
+    articles = doc.xpath('//article[@class="article-content"]')
+    if not articles:
+        raise ValueError("public Sina post text unavailable")
+    article = articles[0]
+    # Related stories and comments are siblings of the primary paragraphs/grid.
+    images = article.xpath('./*[@class="image-grid"]/img')
+    photos = [{"url": re.sub(r"^http:", "https:", i.get("src", "")), "alt": i.get("alt", "")} for i in images]
+    if not photos or any(not trusted_image(i["url"], "sina") for i in photos):
+        return None
+    caption = "\n\n".join(visible_text(p).strip() for p in article.xpath('./p'))
+    stamp = "".join(doc.xpath('//*[@class="user-info"]//*[@class="pub-time"]/text()')).strip()
+    day = datetime.strptime(stamp, "%y-%m-%d %H:%M").replace(tzinfo=SHANGHAI).isoformat(timespec="minutes")
+    return {"source": f"https://www.sina.cn/news/detail/{post_id}.html", "published": day, "caption": caption,
+            "photos": photos}
+
+
+def parse_instagram(person, post_id, doc):
     account = person["account"]
-    if f"(@{account})" not in "".join(doc.xpath('//meta[@property="og:title"]/@content')).lower():
-        raise ValueError("public Instagram profile unavailable")
-    for link in doc.xpath('//a[.//img]'):
-        match = re.fullmatch(rf"/{re.escape(account)}/p/([\w-]+)/", link.get("href", ""))
-        alt = "".join(link.xpath('.//img/@alt'))
-        date_match = re.search(r"\bon " + IG_DATE, alt, re.I)
-        if match:
-            day = datetime.strptime(date_match[1], "%B %d, %Y").date().isoformat() if date_match else None
-            yield match[1], day, alt
+    url = f"https://www.instagram.com/{account}/p/{post_id}/"
+    canonical = doc.xpath('//meta[@property="og:url"]/@content')
+    if not canonical:
+        raise ValueError("public Instagram post unavailable")
+    if canonical[0].rstrip("/") != url.rstrip("/"):
+        return None
+    media = next((m for m in public_media_objects(doc, post_id)
+                  if m["code"] == post_id and m["user"].get("username") == account), None)
+    if not media or not media.get("taken_at") or "caption" not in media:
+        raise ValueError("public Instagram original caption unavailable")
+    caption = media["caption"]
+    if caption is not None and (not isinstance(caption, dict) or not isinstance(caption.get("text"), str)):
+        return None
+    gallery = media.get("carousel_media") if media["media_type"] == 8 else [media]
+    if not gallery or any(item.get("media_type") != 1 for item in gallery):
+        return None
+    photos = []
+    for item in gallery:
+        candidates = (item.get("image_versions2") or {}).get("candidates") or []
+        if not candidates or not trusted_image(candidates[0].get("url", ""), "instagram"):
+            return None
+        photos.append({"url": candidates[0]["url"], "alt": item.get("accessibility_caption") or ""})
+    stamp = datetime.fromtimestamp(media["taken_at"], SHANGHAI).isoformat(timespec="seconds")
+    return {"source": url, "published": stamp, "caption": caption["text"] if caption else "", "photos": photos}
 
 
 def source_photo(person, post_id):
-    account = person["account"]
     if person["platform"] == "sina":
-        url = f"https://www.sina.cn/news/detail/{post_id}.html"
-        doc = page(url)
-        author = "".join(doc.xpath('//*[@class="user-info"]//*[@class="username"]//text()')).strip()
-        if author != account:
-            return None
-        region = '//article[@class="article-content"]'
-        caption = " ".join(doc.xpath(region + '/p//text()'))
-        photos = doc.xpath(region + '/*[@class="image-grid"]/img/@src')
-        stamp = "".join(doc.xpath('//*[@class="user-info"]//*[@class="pub-time"]/text()')).strip()
-        if not photos or not (urlsplit(photos[0]).hostname or "").endswith(".sinaimg.cn"):
-            return None
-        day = datetime.strptime(stamp, "%y-%m-%d %H:%M").replace(tzinfo=SHANGHAI).isoformat(timespec="minutes")
-    else:
-        url = f"https://www.instagram.com/{account}/p/{post_id}/"
-        direct = f"https://www.instagram.com/p/{post_id}/"
-        doc = page(direct)
-        meta = {e.get("property"): e.get("content", "") for e in doc.xpath('//meta[@property]')}
-        description = meta.get("og:description", "")
-        m = re.search(r" - " + re.escape(account) + r" on " + IG_DATE + r":\s*(.*)", description, re.I | re.S)
-        if meta.get("og:url", "").rstrip("/") != url.rstrip("/") or not m:
-            return None
-        caption = m[2].strip().strip('"')
-        day = datetime.strptime(m[1], "%B %d, %Y").date().isoformat()
-        if not suitable(caption):
-            return None
-        embed = page(direct + "embed/")
-        anchor = embed.xpath('//a[contains(concat(" ", @class, " "), " EmbeddedMedia ")]')
-        if not anchor or urlsplit(anchor[0].get("href", "")).path.strip("/") not in {f"p/{post_id}", f"{account}/p/{post_id}"}:
-            return None
-        photos = anchor[0].xpath('./img[@class="EmbeddedMediaImage"]/@src')
-        if not photos or not (urlsplit(photos[0]).hostname or "").endswith((".cdninstagram.com", ".fbcdn.net")):
-            return None
-    if not suitable(caption) or urlsplit(photos[0]).scheme != "https":
-        return None
-    return {**person, "source": url, "published": day, "photo_url": photos[0],
-            "caption": " ".join(caption.split())[:280], "alt": f'{person["name"]}分享的运动日常照片'}
+        return parse_sina(person, post_id, page(f"https://www.sina.cn/news/detail/{post_id}.html"))
+    return parse_instagram(person, post_id, page(f"https://www.instagram.com/p/{post_id}/"))
 
 
-def suitable(text):
-    return bool(ACTIVITY.search(text)) and not EXCLUDE.search(text)
-
-
-def photo_record(person):
-    return SourceRecord(identity=person["source"], url=person["source"], title=person["name"] + "的运动日常",
-                        content=person["caption"], author_id=person["key"], author_url=person["profile"],
-                        source_published_date=published(person["published"]),
-                        context_content={k: person[k] for k in ("key", "platform", "tag", "account", "alt", "published")},
-                        extra={"photo_url": person.get("photo_url", "")})
+def photo_record(person, post):
+    return SourceRecord(identity=post["source"], url=post["source"], title=person["name"] + "的运动日常",
+                        content=post["caption"], author_id=person["key"], author_url=person["profile"],
+                        source_published_date=published(post["published"]),
+                        context_content={**{k: person[k] for k in ("key", "platform", "tag", "account")},
+                                         "published": post["published"], "body_format": "author_original"},
+                        extra={"photos": post["photos"]})
 
 
 def collect_creator(person, since, until):
     result = []
-    entries = list(dict.fromkeys(listing(person)))
-    for post_id, date, teaser in entries[:12]:
-        if date and not since < published(date) <= until:
-            continue
-        if person["platform"] == "sina" and not suitable(teaser):
-            continue
+    entries = dict(listing(person))
+    for post_id, stamp in entries.items():
+        if stamp:
+            if len(stamp) == 10:
+                # A profile's day alone cannot rule out publication later on the cursor day.
+                if published(stamp).date() < since.astimezone(SHANGHAI).date() - timedelta(days=1):
+                    continue
+            elif not since <= published(stamp) <= until:
+                continue
         post = source_photo(person, post_id)
-        if post and since < published(post["published"]) <= until:
-            result.append(photo_record(post))
-    print(f'{person["name"]}: {len(entries)} original posts listed, {len(result)} eligible photos', flush=True)
+        if post and since <= published(post["published"]) <= until and not EXCLUDE.search(post["caption"]):
+            result.append(photo_record(person, post))
+    print(f'{person["name"]}: {len(entries)} originals listed, {len(result)} new photo posts in window', flush=True)
     return result
 
 
@@ -168,7 +226,8 @@ class FitnessPhotos(SourceAdapterBase):
     def discover(self, ctx, config):
         until = datetime.now(SHANGHAI)
         start = config.input.fetch.get("since")
-        since = max(published(start), until - timedelta(days=7)) if start else until - timedelta(days=2)
+        enrolled = published(start) if start else until - timedelta(days=1)
+        cursors = ctx.state.get("checked_through", {})
         people = [CREATORS[key] for key in config.input.source["creators"]]
         records = []
         failures = []
@@ -176,14 +235,18 @@ class FitnessPhotos(SourceAdapterBase):
             futures = []
             for person in people:
                 pool = instagram if person["platform"] == "instagram" else sina
+                last = cursors.get(person["key"])
+                since = max(enrolled, published(last)) if last else enrolled
                 futures.append((person, pool.submit(collect_creator, person, since, until)))
             for person, future in futures:
                 try:
                     records.extend(future.result())
+                    cursors[person["key"]] = until.isoformat()
                 except Exception as exc:
                     failures.append(person["key"])
                     status = f"HTTP {exc.response.status_code}" if isinstance(exc, requests.HTTPError) and exc.response is not None else type(exc).__name__
                     print(f'::warning::{person["name"]}: could not read public posts ({status})', flush=True)
+        ctx.state["checked_through"] = cursors
         ctx.state["unavailable"] = failures
         return records
 

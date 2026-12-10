@@ -35,4 +35,4 @@ octopus-sync-raw-items-snapshot = "scripts.sync_raw_items_snapshot:main"
 include = ["crawler*", "infra*", "processing*", "scripts*"]
 
 [tool.setuptools.package-data]
-"crawler.sources" = ["fitness_assets/creators.json", "fitness_assets/*.webp"]
+"crawler.sources" = ["fitness_assets/creators.json"]

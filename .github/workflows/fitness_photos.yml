@@ -9,7 +9,7 @@ on:
       - 'scripts/collect_fitness.py'
       - '.github/workflows/fitness_photos.yml'
   schedule:
-    - cron: '17 1,7,13,19 * * *'
+    - cron: '17 0 * * *' # daily at 08:17 Asia/Shanghai
   workflow_dispatch:
 
 concurrency:
@@ -35,7 +35,19 @@ jobs:
           python-version: '3.12'
           cache: pip
       - run: python -m pip install .
-      - name: Enroll subscriptions and ensure approved first photos
+      - name: Restore existing cards from the original posts
+        id: bootstrap
         run: python -m scripts.collect_fitness --bootstrap
-      - name: Collect new original photo posts
+      - name: Collect newly published originals
+        id: collect
         run: python -m scripts.collect_fitness
+      - name: Rebuild the production feed when its content changed
+        if: always() && (steps.bootstrap.outputs.changed == 'true' || steps.collect.outputs.changed == 'true')
+        env:
+          GH_TOKEN: ${{ secrets.GH_PAT }}
+        run: |
+          if [[ -n "$GH_TOKEN" ]]; then
+            gh api --method POST repos/dooocs/ahaIndex2/dispatches -f event_type=feed-updated
+          else
+            echo "::notice::The hourly production feed build will publish these posts."
+          fi
