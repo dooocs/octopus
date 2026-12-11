@@ -15,6 +15,7 @@ from crawler.sources.fitness_photos import CREATORS, SHANGHAI, SUBSCRIPTIONS, Fi
 from infra.gateways.http_transport import http_get
 from infra.gateways.oss import _get_bucket, media_url
 from infra.supabase import CONFIG_TABLE, SupabaseRestClient, SupabaseTable, runtime_config_from_row
+from processing.fitness_translation import is_native, translate_recent_fitness
 
 SLUG = "fitness_photo_creators"
 IMAGE_FORMATS = {"JPEG": ("jpg", "image/jpeg"), "PNG": ("png", "image/png"),
@@ -119,11 +120,6 @@ def archive_row(row, client, bucket):
     return post
 
 
-def is_native(post):
-    media = post.get("media") or []
-    return bool(media and media[0].get("body_format") in ("author_original", "author_title"))
-
-
 def emit_changed(changed):
     if os.getenv("GITHUB_OUTPUT"):
         with open(os.environ["GITHUB_OUTPUT"], "a") as f:
@@ -194,17 +190,19 @@ def main():
             try:
                 existing = pointers.get(pointer_id)
                 known = table.select({"id": f"eq.{event_id}", "select": POST_COLUMNS, "limit": "1"})
-                if not known and existing and existing["url"] == row["url"] and is_native(existing):
-                    continue
-                if known:
-                    post = known[0]
+                saved = known[0] if known else existing
+                if (saved and saved["url"] == row["url"] and is_native(saved)
+                        and saved["text_original"] == (row["content"] or "")):
+                    post = {**saved, "id": event_id}
                 else:
                     post = archive_row(row, client, bucket)
+                if not known or known[0]["content_hash"] != post["content_hash"]:
                     table.upsert([post], on_conflict="id")
-                    count += 1
+                    count += int(not known)
                     changed = True
                 # Repair the pointer even if a previous execution stopped after saving the event.
-                if not existing or (published(post["published_at"]), post["url"]) > (published(existing["published_at"]), existing["url"]):
+                if (not existing or (published(post["published_at"]), post["url"]) > (published(existing["published_at"]), existing["url"])
+                        or (post["url"] == existing["url"] and post["content_hash"] != existing["content_hash"])):
                     pointer = {**post, "id": pointer_id}
                     table.upsert([pointer], on_conflict="id")
                     pointers[pointer_id] = pointer
@@ -214,6 +212,11 @@ def main():
                 print(f"::error::{key}: could not publish original ({type(exc).__name__})", flush=True)
         cursors = {**previous, **{k: v for k, v in result.state["checked_through"].items() if k not in errors}}
         client.upsert_scraper_state({"scraper_config_id": config["id"], "state": {**state, "checked_through": cursors}})
+        # Captured photos remain durable if translation fails. Each run retries
+        # unfinished captions even when the author's upstream timeline is unavailable.
+        prepared, caption_errors = translate_recent_fitness(table, datetime.now(SHANGHAI))
+        changed = changed or bool(prepared)
+        errors.update(caption_errors)
         print(f"Published {count} new original posts. Unavailable timelines: {', '.join(unavailable) or 'none'}", flush=True)
     emit_changed(changed)
     if errors or (unavailable and len(unavailable) == len(config["input"]["source"]["creators"])):

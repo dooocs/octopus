@@ -242,6 +242,7 @@ def collect_blog(person, since, until):
         result.append(photo_record(person, {
             "source": url, "published": stamp.astimezone(SHANGHAI).isoformat(timespec="seconds"),
             "caption": title, "body_format": "author_title", "photos": [{"url": cover}],
+            "channel_language": channel.findtext("language", ""),
         }))
     print(f'{person["name"]}: {len(items)} RSS entries, {len(result)} new photo posts in window', flush=True)
     return result
@@ -252,7 +253,8 @@ def photo_record(person, post):
                         content=post["caption"], author_id=person["key"], author_url=person["profile"],
                         source_published_date=published(post["published"]),
                         context_content={**{k: person[k] for k in ("key", "platform", "tag", "account")},
-                                         "published": post["published"], "body_format": post.get("body_format", "author_original")},
+                                         "published": post["published"], "body_format": post.get("body_format", "author_original"),
+                                         **({"channel_language": post["channel_language"]} if post.get("channel_language") else {})},
                         extra={"photos": post["photos"]})
 
 
