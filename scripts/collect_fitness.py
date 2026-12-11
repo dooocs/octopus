@@ -121,7 +121,7 @@ def archive_row(row, client, bucket):
 
 def is_native(post):
     media = post.get("media") or []
-    return bool(media and media[0].get("body_format") == "author_original")
+    return bool(media and media[0].get("body_format") in ("author_original", "author_title"))
 
 
 def emit_changed(changed):

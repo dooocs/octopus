@@ -30,5 +30,59 @@
     "platform": "sina",
     "profile": "https://www.sina.cn/media/1703704777",
     "tag": "瑜伽日常"
+  },
+  {
+    "key": "shim-euddeum",
+    "name": "Shim Euddeum 심으뜸",
+    "account": "euddeume_",
+    "platform": "instagram",
+    "profile": "https://www.instagram.com/euddeume_/",
+    "tag": "韩国 · 综合体能",
+    "initial_lookback_hours": 24
+  },
+  {
+    "key": "park-seoyeon",
+    "name": "Park Seo-yeon 박서연",
+    "account": "yeonpilates",
+    "platform": "instagram",
+    "profile": "https://www.instagram.com/yeonpilates/",
+    "tag": "韩国 · 普拉提",
+    "initial_lookback_hours": 24
+  },
+  {
+    "key": "kim-nayoung-runner",
+    "name": "Nomad Runner 김나영",
+    "account": "knydiary",
+    "platform": "naver",
+    "profile": "https://blog.naver.com/knydiary",
+    "tag": "韩国 · 马拉松",
+    "initial_lookback_hours": 24
+  },
+  {
+    "key": "yuri-yasui",
+    "name": "安井友梨",
+    "account": "yuriyasui",
+    "platform": "ameba",
+    "profile": "https://ameblo.jp/yuriyasui/",
+    "tag": "日本 · 健身竞赛",
+    "initial_lookback_hours": 24
+  },
+  {
+    "key": "tomo-okabe",
+    "name": "岡部友",
+    "account": "tomo_fitness",
+    "platform": "instagram",
+    "profile": "https://www.instagram.com/tomo_fitness/",
+    "tag": "日本 · 力量训练",
+    "initial_lookback_hours": 24
+  },
+  {
+    "key": "aya-fitness",
+    "name": "AYA",
+    "account": "aya_fitness",
+    "platform": "instagram",
+    "profile": "https://www.instagram.com/aya_fitness/",
+    "tag": "日本 · 功能性训练",
+    "initial_lookback_hours": 24
   }
 ]
