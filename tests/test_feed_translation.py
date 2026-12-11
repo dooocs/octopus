@@ -129,12 +129,13 @@ class FitnessPreparationTest(unittest.TestCase):
         caption = stored("athlete", "Race day!", version=3, zh="比赛日！")
         caption["media"][0]["body_format"] = "author_original"
         table = CaptionsTable(caption, stored("jp", "再び事件です", version=3, zh="又是事件"),
+                              stored("jp", "再び事件です", pointer=True),
                               stored("cn", "比赛日", version=3))
         with patch("processing.fitness_translation.needs_translation", side_effect=AssertionError("cached decision")), \
              patch("processing.fitness_translation.ChatClient.from_config") as chat:
             chat.return_value.complete.return_value = "又出状况了"
             self.assertEqual(translate_recent_fitness(table, NOW), (2, set()))
             self.assertEqual([(r["prompt_version"], r["text_zh"]) for r in table.rows],
-                             [(3, "比赛日！"), (4, "又出状况了"), (4, "")])
+                             [(3, "比赛日！"), (4, "又出状况了"), (4, "又出状况了"), (4, "")])
             chat.return_value.complete.assert_called_once()
             self.assertIn("个人博客标题", chat.return_value.complete.call_args.args[0])

@@ -38,7 +38,9 @@ def translate_recent_fitness(table, now):
         if len(page) < 100:
             break
     cache, pending = {}, {}
-    for post in recent:
+    # A partially updated pointer must not replace a newer cached decision
+    # for the same immutable event.
+    for post in sorted(recent, key=lambda row: row["prompt_version"]):
         if not post["id"].startswith(("fitness:", "fitness-post:")) or not is_native(post):
             continue
         if datetime.fromisoformat(post["published_at"]) > now:
