@@ -102,8 +102,8 @@ def needs_translation(text, langs=(), *, channel_language=""):
     return foreign_phrase or mixed_tags or chinese_probability < 0.5
 
 
-def translate_text(chat, text):
-    translated = chat.complete(TRANSLATE_SYSTEM, text, max_tokens=2000).strip()
+def translate_text(chat, text, *, system=TRANSLATE_SYSTEM):
+    translated = chat.complete(system, text, max_tokens=2000).strip()
     for left, right in (("“", "”"), ('"', '"'), ("「", "」")):
         if translated.startswith(left) and translated.endswith(right):
             translated = translated[1:-1].strip()

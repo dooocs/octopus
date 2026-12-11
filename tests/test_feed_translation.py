@@ -107,7 +107,7 @@ class FitnessPreparationTest(unittest.TestCase):
             get_chat.return_value.complete.return_value = "又出状况了㊙️"
             self.assertEqual(translate_recent_fitness(table, NOW), (2, set()))
             self.assertEqual([(r["prompt_version"], r["text_zh"]) for r in table.rows],
-                             [(3, "又出状况了㊙️"), (3, "又出状况了㊙️"), (3, ""), (2, ""), (2, "")])
+                             [(4, "又出状况了㊙️"), (4, "又出状况了㊙️"), (4, ""), (2, ""), (2, "")])
             self.assertEqual(table.rows[0]["text_original"], caption)
             get_chat.return_value.complete.assert_called_once()
             table.rows[1].update(prompt_version=2, text_zh="stale editorial")
@@ -121,6 +121,20 @@ class FitnessPreparationTest(unittest.TestCase):
         with patch("processing.fitness_translation.ChatClient.from_config") as get_chat:
             get_chat.return_value.complete.side_effect = [RuntimeError("temporary"), "今天也跑步了。", "我跑步了。"]
             self.assertEqual(translate_recent_fitness(table, NOW), (1, {"fitness-jp"}))
-            self.assertEqual([r["prompt_version"] for r in table.rows], [2, 3])
+            self.assertEqual([r["prompt_version"] for r in table.rows], [2, 4])
             self.assertEqual(translate_recent_fitness(table, NOW), (1, set()))
-            self.assertEqual([r["prompt_version"] for r in table.rows], [3, 3])
+            self.assertEqual([r["prompt_version"] for r in table.rows], [4, 4])
+
+    def test_title_prompt_upgrade_reuses_language_decisions(self):
+        caption = stored("athlete", "Race day!", version=3, zh="比赛日！")
+        caption["media"][0]["body_format"] = "author_original"
+        table = CaptionsTable(caption, stored("jp", "再び事件です", version=3, zh="又是事件"),
+                              stored("cn", "比赛日", version=3))
+        with patch("processing.fitness_translation.needs_translation", side_effect=AssertionError("cached decision")), \
+             patch("processing.fitness_translation.ChatClient.from_config") as chat:
+            chat.return_value.complete.return_value = "又出状况了"
+            self.assertEqual(translate_recent_fitness(table, NOW), (2, set()))
+            self.assertEqual([(r["prompt_version"], r["text_zh"]) for r in table.rows],
+                             [(3, "比赛日！"), (4, "又出状况了"), (4, "")])
+            chat.return_value.complete.assert_called_once()
+            self.assertIn("个人博客标题", chat.return_value.complete.call_args.args[0])

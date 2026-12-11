@@ -3,10 +3,16 @@ from datetime import datetime, timedelta
 import os
 
 from infra.gateways.llm import ChatClient
-from processing.feed_translation import needs_translation, translate_text
+from processing.feed_translation import TRANSLATE_SYSTEM, needs_translation, translate_text
 
 # v2 is an archived original. v3 means its language was checked before display.
 TRANSLATION_VERSION = 3
+TITLE_VERSION = 4
+TITLE_SYSTEM = TRANSLATE_SYSTEM + (
+    "这是一位运动博主的个人博客标题。请用中文读者在同一场景里会说的简短口语表达，"
+    "按语境把外语名词句转成自然的中文动词句。日语日常叙事中的「事件」往往是出了状况或碰上插曲，"
+    "避免机械套用同形汉字。忠实保留原标题的信息量和表情。"
+)
 
 
 def is_native(post):
@@ -15,7 +21,8 @@ def is_native(post):
 
 
 def _caption_key(post):
-    return post["text_original"], post["media"][0].get("channel_language") or ""
+    meta = post["media"][0]
+    return post["text_original"], meta["body_format"], meta.get("channel_language") or ""
 
 
 def translate_recent_fitness(table, now):
@@ -36,33 +43,39 @@ def translate_recent_fitness(table, now):
             continue
         if datetime.fromisoformat(post["published_at"]) > now:
             continue
-        if post["prompt_version"] >= TRANSLATION_VERSION:
+        target_version = TITLE_VERSION if post["media"][0]["body_format"] == "author_title" else TRANSLATION_VERSION
+        if post["prompt_version"] >= target_version:
             cache[_caption_key(post)] = post["text_zh"]
         else:
-            pending[(post["url"], post["content_hash"])] = post
+            pending[(post["url"], post["content_hash"])] = post, target_version
 
     chat = None
     failed = set()
     prepared = skipped = reused = 0
-    for (url, digest), post in pending.items():
+    for (url, digest), (post, target_version) in pending.items():
         key = _caption_key(post)
-        text, channel = key
+        text, body_format, channel = key
         try:
             if key in cache:
                 reused += 1
-            elif not needs_translation(text, channel_language=channel):
-                cache[key] = ""
-                skipped += 1
             else:
-                if chat is None:
-                    chat = ChatClient.from_config({})
-                cache[key] = translate_text(chat, text)
+                # A title-prompt upgrade changes wording, not the saved language decision.
+                translate = (bool(post["text_zh"]) if post["prompt_version"] >= TRANSLATION_VERSION
+                             else needs_translation(text, channel_language=channel))
+                if translate:
+                    if chat is None:
+                        chat = ChatClient.from_config({})
+                    system = TITLE_SYSTEM if body_format == "author_title" else TRANSLATE_SYSTEM
+                    cache[key] = translate_text(chat, text, system=system)
+                else:
+                    cache[key] = ""
+                    skipped += 1
             # The immutable event and latest-post pointer share one conditional
             # update. A pointer moved to a new URL or an edited caption cannot be overwritten.
             table.update({
                 "author": f"eq.{post['author']}", "url": f"eq.{url}", "content_hash": f"eq.{digest}",
-                "prompt_version": f"lt.{TRANSLATION_VERSION}",
-            }, {"text_zh": cache[key], "prompt_version": TRANSLATION_VERSION})
+                "prompt_version": f"lt.{target_version}",
+            }, {"text_zh": cache[key], "prompt_version": target_version})
             prepared += 1
         except Exception as exc:
             failed.add(post["author"])
