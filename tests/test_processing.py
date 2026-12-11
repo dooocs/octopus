@@ -212,6 +212,22 @@ class FeedDigestTest(unittest.TestCase):
         self.assertEqual((result["posts"], result["no_translation_needed"], result["translated"]), (2, 2, 0))
         self.assertEqual({r["text_zh"] for r in tables["proc_feed_posts"].rows}, {""})
 
+    def test_old_skips_are_rechecked_and_valid_translations_are_kept(self) -> None:
+        raw = FakeRawItems([_row("runner", "1", 5, "運動休養日です", lang="ja"),
+                            _row("coach", "2", 5, "Race day!", lang="en")])
+        tables = {}
+        llm = FakeLlm()
+        deps = _deps(raw, tables, llm)
+        for post in build_posts(raw.rows):
+            tables["proc_feed_posts"].rows.append({
+                "id": post.id, "content_hash": post.content_hash, "prompt_version": 1,
+                "text_zh": "比赛日！" if post.author == "coach" else "",
+            })
+        result = run_pipeline("feed_digest", deps)
+        self.assertEqual((result["translated"], result["translations_reused"]), (1, 1))
+        self.assertEqual(run_pipeline("feed_digest", deps)["translations_reused"], 2)
+        self.assertEqual(len(llm.calls), 1)
+
     def test_an_empty_window_needs_no_llm(self) -> None:
         tables: dict[str, FakeTable] = {}
 

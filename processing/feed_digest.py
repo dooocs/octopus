@@ -43,24 +43,17 @@ from __future__ import annotations
 
 import hashlib
 import json
-import re
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from typing import Any, Iterable
 
 from processing.core import Deps, PipelineConfig, PipelineIncomplete, register_pipeline
+from processing.feed_translation import has_words, needs_translation, translate_text
 
 POSTS_TABLE = "proc_feed_posts"
 HIDDEN_TABLE = "proc_feed_hidden"
 # url is the image (a video's cover); video_url the archived mp4, when there is one.
 MEDIA_KEYS = ("type", "url", "width", "height", "video_url", "video_too_large", "duration_ms")
-
-# Shown directly below the original, so: faithful, same paragraphs, nothing added.
-TRANSLATE_SYSTEM = (
-    "你是专业的科技翻译。把用户给出的 X（Twitter）帖子忠实翻译成简体中文，译文会显示在原文下方供对照阅读。"
-    "要求：只输出译文，不加任何解释、前言或引号；保留 @用户名、#话题、链接、代码、数字和产品/模型/公司名的原文；"
-    "语气贴近原文，口语就译成口语；段落和换行与原文一一对应。"
-)
 
 LABEL_KEEP = "保留"
 LABEL_NO_CONTEXT = "缺上下文"
@@ -83,28 +76,6 @@ FILTER_SYSTEM = (
     "保留：不属于以上任何一类。\n"
     "拿不准时，选「保留」。"
 )
-
-_URL = re.compile(r"https?://\S+")
-_MENTION = re.compile(r"@\w+")
-_HAN = re.compile(r"[\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff]")
-
-
-def needs_translation(text: str, langs: list[str]) -> bool:
-    """False for posts already in Chinese or with no words left once links and @mentions are removed."""
-    words = _MENTION.sub(" ", _URL.sub(" ", text))
-    letters = [ch for ch in words if ch.isalpha()]
-    if not letters:
-        return False
-    if langs and all(lang.lower().startswith("zh") for lang in langs):
-        return False
-    # Language unknown or mixed: mostly Chinese characters means nothing to translate.
-    return len(_HAN.findall(words)) * 2 < len(letters)
-
-
-def has_words(text: str) -> bool:
-    """Any letters left once links and @mentions are removed."""
-    return any(ch.isalpha() for ch in _MENTION.sub(" ", _URL.sub(" ", text)))
-
 
 def parse_label(answer: str) -> str:
     """The filter label in an LLM answer; raises when there is none."""
@@ -222,14 +193,6 @@ def build_posts(rows: Iterable[dict[str, Any]]) -> list[Post]:
     return sorted(posts, key=lambda p: p.updated_at, reverse=True)
 
 
-def _clean(text: str) -> str:
-    text = text.strip()
-    for left, right in (("“", "”"), ('"', '"'), ("「", "」")):
-        if len(text) > 1 and text.startswith(left) and text.endswith(right):
-            text = text[1:-1].strip()
-    return text
-
-
 def _chunks(values: list[str], size: int = 100) -> Iterable[list[str]]:
     for start in range(0, len(values), size):
         yield values[start:start + size]
@@ -252,6 +215,9 @@ def run_feed_digest(config: PipelineConfig, deps: Deps) -> dict[str, Any]:
         raise ValueError("feed_digest needs input.selector.sub_source_types")
     window = timedelta(hours=int(selector.get("window_hours") or 24))
     prompt_version = int(config.input.get("prompt_version") or 1)
+    # Cache the language decision with the translation. Accept existing positive
+    # translations for this prompt; recheck the older Han-count skips once.
+    translation_version = prompt_version * 1000 + 1
     filter_config = config.input.get("filter") or None
     filter_version = int(filter_config.get("version") or 1) if filter_config else None
     hide_labels = {str(label) for label in (filter_config or {}).get("hide") or []}
@@ -324,7 +290,10 @@ def run_feed_digest(config: PipelineConfig, deps: Deps) -> dict[str, Any]:
             continue
 
         # 2. Translation of the posts that are shown.
-        if before and before.get("content_hash") == post.content_hash and int(before.get("prompt_version") or 0) == prompt_version:
+        stored_version = int((before or {}).get("prompt_version") or 0)
+        if before and before.get("content_hash") == post.content_hash and (
+            stored_version == translation_version or (stored_version == prompt_version and before.get("text_zh"))
+        ):
             text_zh = str(before.get("text_zh") or "")
             reused += 1
         elif not needs_translation(post.text_original, post.langs):
@@ -333,7 +302,7 @@ def run_feed_digest(config: PipelineConfig, deps: Deps) -> dict[str, Any]:
         else:
             chat = client()
             try:
-                text_zh = _clean(chat.complete(TRANSLATE_SYSTEM, post.text_original, max_tokens=2000))
+                text_zh = translate_text(chat, post.text_original)
             except Exception as exc:  # one bad post must not hold back the others
                 errors.append(f"{post.url}: {exc.__class__.__name__}: {exc}")
                 continue
@@ -351,7 +320,7 @@ def run_feed_digest(config: PipelineConfig, deps: Deps) -> dict[str, Any]:
             "text_zh": text_zh,
             "media": post.media,
             "content_hash": post.content_hash,
-            "prompt_version": prompt_version,
+            "prompt_version": translation_version,
             "filter_version": filter_version,
         })
 
