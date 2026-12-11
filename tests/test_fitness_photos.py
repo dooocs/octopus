@@ -6,7 +6,7 @@ from datetime import timedelta
 from unittest.mock import MagicMock, patch
 
 import requests
-from lxml import html
+from lxml import etree, html
 from PIL import Image
 
 from crawler.core.contracts import RunContext, ScraperConfig
@@ -40,6 +40,55 @@ class FitnessPhotosTest(unittest.TestCase):
         self.assertEqual(len(post["photos"]), 3)
         self.assertEqual(post["photos"][2]["url"], "https://test.cdninstagram.com/2.jpg")
         self.assertIsNone(parse_instagram({"account": "other"}, "code", doc))
+
+    def test_naver_reads_the_enrolled_authors_recent_title_and_own_feed_cover(self):
+        person = CREATORS["kim-nayoung-runner"]
+        url = person["profile"] + "/123"
+        cover = "https://blogthumb.pstatic.net/cover.jpg"
+        def item(link, title, date="Thu, 10 Dec 2026 19:00:00 +0900"):
+            return (f"<item><link>{link}</link><title>{title}</title><pubDate>{date}</pubDate>"
+                    f'<description><![CDATA[<p>body</p><img src="https://other.test/banner.jpg">'
+                    f'<img src="{cover}">]]></description></item>')
+        entries = [
+            item(url + "?fromRss=true", "Run &amp; race"),
+            item(person["profile"] + "/124", "Old", "Wed, 09 Dec 2026 19:00:00 +0900"),
+            item("https://blog.naver.com/other/125", "Wrong owner"),
+            item(person["profile"] + "/126", "광고: Sale"),
+        ]
+        doc = etree.fromstring((f'<rss><channel><link>{person["profile"]}</link>'
+                                + "".join(entries) + "</channel></rss>").encode())
+        since, until = published("2026-12-10T12:00+08:00"), published("2026-12-11T12:00+08:00")
+        with patch("crawler.sources.fitness_photos.page", return_value=doc) as fetch:
+            row, = collect_creator(person, since, until)
+            fetch.assert_called_once_with("https://rss.blog.naver.com/knydiary.xml", rss=True)
+            self.assertEqual((row.url, row.content, row.source_published_date.isoformat()),
+                             (url, "Run & race", "2026-12-10T18:00:00+08:00"))
+            self.assertEqual((row.context_content["body_format"], row.extra["photos"]), ("author_title", [{"url": cover}]))
+            doc.find("channel/link").text = "https://blog.naver.com/other"
+            with self.assertRaisesRegex(ValueError, "RSS channel"):
+                collect_creator(person, since, until)
+
+    def test_ameba_requires_the_matching_article_and_its_own_cover(self):
+        person = CREATORS["yuri-yasui"]
+        url = person["profile"] + "entry-123.html"
+        cover = "https://stat.ameba.jp/user_images/20261210/23/yuriyasui/a/b/image.jpg"
+        doc = etree.fromstring(f'<rss><channel><link>{person["profile"]}</link>'
+                               f'<item><title>原題</title><link>{url}</link>'
+                               '<pubDate>Thu, 10 Dec 2026 23:59:16 +0900</pubDate></item></channel></rss>'.encode())
+        def article(link, image):
+            return html.fromstring(f'<html><head><meta property="og:url" content="{link}">'
+                                   f'<meta property="og:image" content="{image}"></head></html>')
+        since, until = published("2026-12-10T12:00+08:00"), published("2026-12-11T12:00+08:00")
+        with patch("crawler.sources.fitness_photos.page", side_effect=[doc, article(url, cover)]):
+            row, = collect_creator(person, since, until)
+            self.assertEqual((row.url, row.content, row.context_content["published"]),
+                             (url, "原題", "2026-12-10T22:59:16+08:00"))
+            self.assertEqual(row.extra["photos"], [{"url": cover}])
+        with patch("crawler.sources.fitness_photos.page", side_effect=[doc, article(url, cover.replace("yuriyasui", "other"))]):
+            self.assertEqual(collect_creator(person, since, until), [])
+        with patch("crawler.sources.fitness_photos.page", side_effect=[doc, article(url + "?wrong", cover)]):
+            with self.assertRaisesRegex(ValueError, "permalink"):
+                collect_creator(person, since, until)
 
     def test_all_nine_existing_posts_are_complete_without_publishing_archive_fillers(self):
         config = configuration("2026-12-09T23:45:00+08:00")
@@ -77,16 +126,17 @@ class FitnessPhotosTest(unittest.TestCase):
 
     def test_daily_window_respects_enrollment_and_individual_checkpoints(self):
         settings = configuration("2025-01-01T00:00+08:00")
-        keys = ["chen-nuanyang", "tanshui-wu", "shiying-vivi"]
+        keys = ["chen-nuanyang", "tanshui-wu", "shiying-vivi", "yuri-yasui", "shim-euddeum"]
         settings["input"]["source"] = {"creators": keys}
         enrolled = "2026-12-01T12:35:03+08:00"
         advanced = "2026-12-02T08:20:00+08:00"
         settings["input"]["fetch"]["enrolled_at"] = dict.fromkeys(keys[1:], enrolled)
-        ctx = RunContext("2026-12-04", state={"checked_through": {"shiying-vivi": advanced}})
+        ctx = RunContext("2026-12-04", state={"checked_through": {"shiying-vivi": advanced, "shim-euddeum": advanced}})
         with patch("crawler.sources.fitness_photos.collect_creator", return_value=[]) as collect:
             self.assertEqual(FitnessPhotos().discover(ctx, ScraperConfig.from_mapping(settings)), [])
         self.assertEqual({c.args[0]["key"]: c.args[1] for c in collect.call_args_list},
-                         dict(zip(keys, map(published, [settings["input"]["fetch"]["since"], enrolled, advanced]))))
+                         dict(zip(keys, [published(settings["input"]["fetch"]["since"]), published(enrolled),
+                                         published(advanced), published(enrolled) - timedelta(hours=24), published(advanced)])))
 
     def test_bootstrap_does_not_create_cards_for_subscription_only_profiles(self):
         row = {**configuration("2026-12-01T00:00+08:00"), "id": "fitness", "updated_date": "revision"}

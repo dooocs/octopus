@@ -9,7 +9,7 @@ from zoneinfo import ZoneInfo
 import json
 import re
 
-from lxml import html
+from lxml import etree, html
 import requests
 
 from crawler.core.contracts import ChannelSpec, RawItem, SourceAdapterBase, SourceRecord
@@ -30,6 +30,10 @@ SHANGHAI = ZoneInfo("Asia/Shanghai")
 EXCLUDE = re.compile(r"教程|讲解|怎么练|动作分解|跟练|纠正|教学|优惠|抽奖|购买|领券|下单|链接在|转发微博|sponsored|discount|promo code|how to|tutorial|link in bio|paid partnership|#ad\b", re.I)
 PROFILE_HEADERS = {"User-Agent": "AmazingIndex/1.0 (+https://www.amazingindex.com/about)", "Accept": "text/html"}
 IG_DATE = r"([A-Za-z]+ \d{1,2}, \d{4})"
+BLOG_FEEDS = {
+    "ameba": "https://rssblog.ameba.jp/{account}/rss20.xml",
+    "naver": "https://rss.blog.naver.com/{account}.xml",
+}
 
 
 def published(value):
@@ -49,18 +53,23 @@ def retry_delay(header):
         return None
 
 
-def page(url):
+def page(url, *, rss=False):
+    headers = {**PROFILE_HEADERS, "Accept": "application/rss+xml, application/xml, text/xml"} if rss else PROFILE_HEADERS
     for attempt in range(2):
-        with requests.get(url, headers=PROFILE_HEADERS, timeout=(6, 18), stream=True) as response:
+        with requests.get(url, headers=headers, timeout=(6, 18), stream=True) as response:
             if response.status_code not in (429, 500, 502, 503, 504) or attempt:
                 response.raise_for_status()
-                if "text/html" not in response.headers.get("Content-Type", ""):
+                mime = response.headers.get("Content-Type", "").split(";", 1)[0].strip().lower()
+                expected = ("application/rss+xml", "application/xml", "text/xml") if rss else ("text/html",)
+                if mime not in expected:
                     raise ValueError("unexpected author page response")
                 data = bytearray()
                 for chunk in response.iter_content(64 * 1024):
                     data.extend(chunk)
                     if len(data) > 6_000_000:
                         raise ValueError("public page exceeds size limit")
+                if rss:
+                    return etree.fromstring(bytes(data), parser=etree.XMLParser(resolve_entities=False, no_network=True))
                 return html.fromstring(bytes(data), parser=html.HTMLParser(encoding="utf-8"))
             # A longer server-requested delay is deferred to a later scheduled collection.
             delay = retry_delay(response.headers.get("Retry-After"))
@@ -195,16 +204,61 @@ def source_photo(person, post_id):
     return parse_instagram(person, post_id, page(f"https://www.instagram.com/p/{post_id}/"))
 
 
+def collect_blog(person, since, until):
+    platform, account = person["platform"], person["account"]
+    profile = person["profile"].rstrip("/")
+    channel = page(BLOG_FEEDS[platform].format(account=account), rss=True).find("channel")
+    if channel is None or channel.findtext("link", "").split("?")[0].rstrip("/") != profile:
+        raise ValueError("unexpected creator RSS channel")
+    suffix = r"/entry-\d+\.html" if platform == "ameba" else r"/\d+"
+    permalink = re.compile(re.escape(profile) + suffix)
+    items = channel.findall("item")
+    result = []
+    for item in items:
+        url = item.findtext("link", "").split("?")[0]
+        title = item.findtext("title", "").strip()
+        if not permalink.fullmatch(url) or not title or EXCLUDE.search(title) or re.match(r"^(?:PR|AD|広告|광고)[:：]", title, re.I):
+            continue
+        stamp = parsedate_to_datetime(item.findtext("pubDate", ""))
+        if stamp.tzinfo is None:
+            raise ValueError("creator RSS date has no timezone")
+        if not since <= stamp <= until:
+            continue
+        if platform == "ameba":
+            article = page(url)
+            if article.xpath('string(//meta[@property="og:url"]/@content)') != url:
+                raise ValueError("unexpected Ameba article permalink")
+            cover = article.xpath('string(//meta[@property="og:image"]/@content)')
+            parts = urlsplit(cover)
+            if not (parts.scheme == "https" and parts.netloc == "stat.ameba.jp"
+                    and re.match(rf"^/user_images/\d+/\d+/{re.escape(account)}/", parts.path)):
+                continue
+        else:
+            summary = html.fragment_fromstring(item.findtext("description") or "<div></div>", create_parent=True)
+            cover = next((src for src in summary.xpath(".//img/@src")
+                          if src.startswith("https://blogthumb.pstatic.net/")), None)
+            if not cover:
+                continue
+        result.append(photo_record(person, {
+            "source": url, "published": stamp.astimezone(SHANGHAI).isoformat(timespec="seconds"),
+            "caption": title, "body_format": "author_title", "photos": [{"url": cover}],
+        }))
+    print(f'{person["name"]}: {len(items)} RSS entries, {len(result)} new photo posts in window', flush=True)
+    return result
+
+
 def photo_record(person, post):
     return SourceRecord(identity=post["source"], url=post["source"], title=person["name"] + "的运动日常",
                         content=post["caption"], author_id=person["key"], author_url=person["profile"],
                         source_published_date=published(post["published"]),
                         context_content={**{k: person[k] for k in ("key", "platform", "tag", "account")},
-                                         "published": post["published"], "body_format": "author_original"},
+                                         "published": post["published"], "body_format": post.get("body_format", "author_original")},
                         extra={"photos": post["photos"]})
 
 
 def collect_creator(person, since, until):
+    if person["platform"] in BLOG_FEEDS:
+        return collect_blog(person, since, until)
     result = []
     entries = dict(listing(person))
     for post_id, stamp in entries.items():
@@ -242,13 +296,16 @@ class FitnessPhotos(SourceAdapterBase):
         people = [CREATORS[key] for key in config.input.source["creators"]]
         records = []
         failures = []
-        with ThreadPoolExecutor(max_workers=3) as sina, ThreadPoolExecutor(max_workers=1) as instagram:
+        with ThreadPoolExecutor(max_workers=3) as web, ThreadPoolExecutor(max_workers=1) as instagram:
             futures = []
             for person in people:
-                pool = instagram if person["platform"] == "instagram" else sina
+                pool = instagram if person["platform"] == "instagram" else web
                 key = person["key"]
-                bounds = [published(value) for value in (joined.get(key), cursors.get(key)) if value]
-                since = max([enrolled, *bounds])
+                since = enrolled
+                if joined.get(key):
+                    since = max(since, published(joined[key]) - timedelta(hours=person.get("initial_lookback_hours", 0)))
+                if cursors.get(key):
+                    since = max(since, published(cursors[key]))
                 futures.append((person, pool.submit(collect_creator, person, since, until)))
             for person, future in futures:
                 try:
