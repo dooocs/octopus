@@ -18,7 +18,6 @@ from crawler.core.runner import run_config
 from crawler.outputs import JsonlOutput, SupabaseOutput
 from infra.supabase import (
     SupabaseRestClient,
-    load_enabled_runtime_configs,
     runtime_config_from_row,
     split_supported_configs,
 )
@@ -85,32 +84,32 @@ def run_global_scrape(args: argparse.Namespace) -> int:
     include_disabled = bool(getattr(args, "include_disabled", False))
     if include_disabled and not only:
         raise ValueError("--include-disabled needs --only: it is for test runs of specific configs")
-    if include_disabled:
-        loaded = [
-            runtime_config_from_row(row)
-            for row in client.fetch_config_rows()
-            if not row.get("archived_at")
-        ]
-    else:
-        loaded = load_enabled_runtime_configs(client)
     schedule = getattr(args, "schedule", None)
-    if schedule:
-        if only or include_disabled:
-            raise ValueError("A scheduled batch must run all enabled channels in its schedule")
-        loaded = [c for c in loaded if c.get("collection_schedule") == schedule]
+    if schedule and (only or include_disabled):
+        raise ValueError("A scheduled batch must run all enabled channels in its schedule")
+    rows = client.fetch_config_rows() if include_disabled else client.fetch_enabled_config_rows()
+    # Filter before decoding input so a malformed, unrelated site cannot stop
+    # the daily workflow or a targeted replay. Decode legacy deal rows per task.
+    wanted = {value.strip() for value in only.split(",") if value.strip()}
+    loaded = []
+    for row in rows:
+        if row.get("archived_at") or (schedule and row.get("collection_schedule") != schedule):
+            continue
+        if only and row.get("sub_source_type") not in wanted:
+            continue
+        if row.get("scraper") in ("ai_blog", "deals") and str(row.get("sub_source_type", "")).startswith("deals_"):
+            loaded.append({**row, "scraper": "deals"})
+        else:
+            loaded.append(runtime_config_from_row(row))
     configs, skipped = split_supported_configs(loaded, list_types())
     if schedule and (not configs or skipped):
         raise ValueError(f"Incomplete {schedule} collection configuration: {len(configs)} runnable, {len(skipped)} unsupported")
     if schedule:
         run_context.update(collection_schedule=schedule, write_supabase=bool(args.write_supabase),
                            channels=[c["sub_source_type"] for c in configs])
-    if only:
-        wanted = {value.strip() for value in only.split(",") if value.strip()}
-        configs = [c for c in configs if c.get("sub_source_type") in wanted]
-        skipped = [c for c in skipped if c.get("sub_source_type") in wanted]
-        if not configs:
-            print(f"no enabled scraper config matches --only {sorted(wanted)}; nothing to do")
-            return 0
+    if only and not configs:
+        print(f"no enabled scraper config matches --only {sorted(wanted)}; nothing to do")
+        return 0
 
     print(f"loaded enabled configs: runnable={len(configs)}, skipped={len(skipped)}")
     if skipped:
@@ -139,22 +138,24 @@ def run_global_scrape(args: argparse.Namespace) -> int:
 
     try:
         for config in configs:
-            print(f"running scraper: {config['name']} [{config['scraper']}]")
+            print(f"running scraper: {config.get('name') or config['sub_source_type']} [{config['scraper']}]")
             started = time.monotonic()
-            task_id = client.create_scrape_task(
-                {
-                    "run_id": run_id,
-                    "scraper_config_id": config.get("id"),
-                    "snapshot_date": args.date,
-                    "scraper": config.get("scraper"),
-                    "sub_source_type": config.get("sub_source_type"),
-                    "status": "running",
-                    "stage": "validate_config",
-                    "config_snapshot": _config_snapshot(config),
-                }
-            )
-
+            task_id = None
             try:
+                task_id = client.create_scrape_task(
+                    {
+                        "run_id": run_id,
+                        "scraper_config_id": config.get("id"),
+                        "snapshot_date": args.date,
+                        "scraper": config.get("scraper"),
+                        "sub_source_type": config.get("sub_source_type"),
+                        "status": "running",
+                        "stage": "validate_config",
+                        "config_snapshot": _config_snapshot(config),
+                    }
+                )
+                if config["scraper"] == "deals":
+                    config = runtime_config_from_row(config)
                 state = client.fetch_scraper_state(str(config.get("id"))) if config.get("id") else {}
                 result = run_config(
                     config,
@@ -219,18 +220,25 @@ def run_global_scrape(args: argparse.Namespace) -> int:
             except Exception as exc:
                 duration_ms = int((time.monotonic() - started) * 1000)
                 failed += 1
-                print(f"scraper failed: {config['name']} [{config['scraper']}] {exc}")
+                error = {"type": exc.__class__.__name__, "message": str(exc)}
+                if config["scraper"] == "deals":
+                    from crawler.sources.deals import failure
+
+                    error = failure(exc, "task")
+                    error["sub_source_type"] = config["sub_source_type"]
+                    error["message"] = f"{error['code']} [{error['stage']}] {error['hint']}"
+                print(f"scraper failed: {config.get('name') or config['sub_source_type']} [{config['scraper']}] {error['message']}")
                 _update_task_safe(
                     client,
                     task_id,
                     {
                         "status": "failed",
                         "duration_ms": duration_ms,
-                        "error_message": str(exc),
-                        "error_logs": [{"type": exc.__class__.__name__, "message": str(exc)}],
+                        "error_message": error["message"],
+                        "error_logs": [error],
                     },
                 )
-                if args.fail_fast or not args.continue_on_error:
+                if args.fail_fast or (not args.continue_on_error and config["scraper"] != "deals"):
                     _update_run_safe(
                         client,
                         run_id,
