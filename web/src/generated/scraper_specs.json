@@ -448,6 +448,114 @@
     "description": "抓取 V2EX 热门技术讨论。"
   },
   {
+    "scraper": "deals",
+    "label": "优惠信息",
+    "group": "Website",
+    "default_source_type": "website",
+    "default_item_type": "article",
+    "input_schema_version": 1,
+    "input_schema": {
+      "type": "object",
+      "required": [
+        "source",
+        "fetch",
+        "filters",
+        "enrich"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "source": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "news_url": {
+              "type": "string"
+            },
+            "base_url": {
+              "type": "string"
+            },
+            "metadata": {
+              "type": "object",
+              "additionalProperties": true
+            },
+            "source_tag": {
+              "type": "string"
+            },
+            "link_selector": {
+              "type": "string"
+            },
+            "author": {
+              "type": "string"
+            }
+          }
+        },
+        "fetch": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "fetch_window_hours": {
+              "type": "integer"
+            },
+            "fetch_full_text": {
+              "type": "boolean"
+            },
+            "full_text_timeout": {
+              "type": "integer"
+            },
+            "max_content_chars": {
+              "type": "integer"
+            },
+            "full_text_provider": {
+              "type": "string"
+            },
+            "limit": {
+              "type": "integer"
+            }
+          }
+        },
+        "filters": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {}
+        },
+        "enrich": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "name"
+            ],
+            "properties": {
+              "name": {
+                "type": "string",
+                "enum": []
+              },
+              "when": {
+                "type": "string"
+              }
+            },
+            "additionalProperties": true
+          }
+        }
+      }
+    },
+    "default_input": {
+      "source": {
+        "news_url": "",
+        "source_tag": "优惠信息"
+      },
+      "fetch": {
+        "limit": 50
+      },
+      "filters": {},
+      "enrich": []
+    },
+    "required_secrets": [],
+    "supported_enrichers": [],
+    "rate_limit": {},
+    "description": "按 deals_ 来源独立采集公开优惠候选"
+  },
+  {
     "scraper": "devhunt",
     "label": "DevHunt",
     "group": "Products",

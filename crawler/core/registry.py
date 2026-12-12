@@ -42,6 +42,7 @@ def _load_all() -> None:
     import crawler.sources.arxiv  # noqa: F401
     import crawler.sources.community_linuxdo  # noqa: F401
     import crawler.sources.community_v2ex  # noqa: F401
+    import crawler.sources.deals.adapter  # noqa: F401
     import crawler.sources.devhunt  # noqa: F401
     import crawler.sources.fitness_photos  # noqa: F401
     import crawler.sources.github  # noqa: F401
