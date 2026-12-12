@@ -147,6 +147,7 @@ class RunContext:
     run_id: str | None = None
     task_id: str | None = None
     state: dict[str, Any] = field(default_factory=dict)
+    diagnostics: dict[str, Any] = field(default_factory=dict)
 
 
 @dataclass
@@ -320,6 +321,7 @@ class ScrapeTaskResult:
     items_enriched: int
     items_written: int = 0
     state: dict[str, Any] = field(default_factory=dict)
+    diagnostics: dict[str, Any] = field(default_factory=dict)
 
 
 class SourceAdapterBase:

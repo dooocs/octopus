@@ -17,7 +17,11 @@ def run_config(
     on_stage: Callable[[str], None] | None = None,
 ) -> ScrapeTaskResult:
     config = ScraperConfig.from_mapping(config_row)
-    adapter_cls = get_adapter(config.scraper)
+    # Legacy source rows keep their IDs, enabled flags and editable admin schema.
+    is_deal = config.scraper == "deals" or (
+        config.scraper == "ai_blog" and config.sub_source_type.startswith("deals_")
+    )
+    adapter_cls = get_adapter("deals" if is_deal else config.scraper)
     if adapter_cls is None:
         raise ValueError(f"unknown scraper type: {config.scraper}; available={list_types()}")
     validate_config(adapter_cls.spec, config)
@@ -56,7 +60,7 @@ def run_config(
         }
         items.append(item)
 
-    if items and config_row.get("article_context"):
+    if items and not is_deal and config_row.get("article_context"):
         from concurrent.futures import ThreadPoolExecutor
         from functools import partial
         from crawler.sources.article_context import collect_article_context
@@ -78,6 +82,7 @@ def run_config(
         items_filtered=len(pruned),
         items_enriched=len(enriched),
         state=ctx.state,
+        diagnostics=ctx.diagnostics,
     )
 
 

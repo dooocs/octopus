@@ -103,6 +103,15 @@ class RuntimeTest(unittest.TestCase):
         self._run(client, schedule="daily")
         self.assertFalse(client.runs[-1]["summary"]["write_supabase"])
 
+    def test_invalid_deal_row_cannot_break_daily_or_next_manual_source(self):
+        bad = dict(_row("deals_smzdm", True), scraper="ai_blog", input="malformed")
+        normal = dict(_row("normal", True), collection_schedule="daily")
+        client = FakeClient([bad, normal])
+        self.assertEqual(self._run(client, schedule="daily"), (0, ["normal"]))
+        self.assertEqual(client.runs[-1]["status"], "success")
+        self.assertEqual(self._run(client), (0, ["normal"]))
+        self.assertEqual(client.runs[-1]["status"], "partial")
+
     def test_state_only_advances_when_rows_reach_supabase(self) -> None:
         client = FakeClient([_row("x_feed_accounts", True)])
         self._run(client, only="x_feed_accounts")
