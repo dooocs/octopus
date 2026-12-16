@@ -3,7 +3,6 @@ import { Plus, RefreshCw } from 'lucide-react'
 import { categories, identity, listCreators, platforms, saveCreator } from '../lib/feedCreators'
 import type { Creator, CreatorDraft, Platform } from '../lib/feedCreators'
 import ToggleSwitch from './ToggleSwitch'
-import '../styles/creators.css'
 
 const blank: CreatorDraft = {
   name: '', platform: 'instagram', account: '', profile_url: '', category: 'fitness', tag: '', lookback_hours: 24,

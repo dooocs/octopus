@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from 'react'
 import {
   AlertCircle,
   CheckCircle2,
@@ -30,12 +30,14 @@ import {
   saveScraperConfig,
   setScraperConfigEnabled
 } from '../lib/scraperConfigs'
-import FeedCreatorsPanel from './FeedCreatorsPanel'
 import ConfigModal from './ConfigModal'
 import PipelinesPanel from './PipelinesPanel'
 import RawItemsSnapshotPanel from './RawItemsSnapshotPanel'
 import ScraperLogsPanel from './ScraperLogsPanel'
 import ToggleSwitch from './ToggleSwitch'
+import '../styles/creators.css'
+
+const FeedCreatorsPanel = lazy(() => import('./FeedCreatorsPanel'))
 
 type ScraperDashboardProps = {
   authUser: AuthUser
@@ -286,7 +288,7 @@ export default function ScraperDashboard({ authUser, onLogout }: ScraperDashboar
   }
 
   return (
-    <main className="app-shell">
+    <main className="app-shell" data-view={activeView}>
       <aside className="sidebar" aria-label="抓取器">
         <div className="sidebar-head">
           <div className="brand-lockup">
@@ -453,7 +455,9 @@ export default function ScraperDashboard({ authUser, onLogout }: ScraperDashboar
 
         <div className="content-grid">
           {activeView === 'creators' ? (
-            <FeedCreatorsPanel />
+            <Suspense fallback={<p>读取动态博主…</p>}>
+              <FeedCreatorsPanel />
+            </Suspense>
           ) : activeView === 'configs' ? (
             <section className="channel-detail" aria-labelledby="channel-title">
               <div className="section-head">

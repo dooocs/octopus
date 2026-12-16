@@ -33,7 +33,40 @@
 .fc-list p { padding: 20px; text-align: center; }
 .fc-error { color: var(--red); }
 .fc-deferred { color: var(--amber); }
+/* Keep the fifth sidebar entry and the channel list reachable on small screens. */
 @media (max-width: 760px) {
-  .content-grid > .fc-panel { min-height: 480px; }
-  .fc-panel .section-head { min-height: auto; }
+  .app-shell .sidebar { overflow-y: auto; }
+  .app-shell .sidebar-nav { display: flex; overflow-x: auto; padding: 10px 12px; }
+  .app-shell .sidebar-nav-item { width: auto; min-height: 38px; flex: none; grid-template-columns: 18px auto; }
+  .app-shell .sidebar-nav-item span { font-size: 13px; }
+  .app-shell .sidebar-nav-item em { display: none; }
+  .app-shell .channel-list { min-height: 58px; }
+  .app-shell[data-view="creators"] { grid-template-rows: 144px minmax(0, 1fr); }
+  .app-shell[data-view="creators"] .topbar { min-height: auto; padding: 12px 16px; }
+  .app-shell[data-view="creators"] .topbar h1 { font-size: 20px; }
+  .app-shell[data-view="creators"] .topbar-actions, .app-shell[data-view="creators"] .eyebrow { display: none; }
+  .app-shell[data-view="creators"] .content-grid { flex: none; }
+  .content-grid > .fc-panel { height: auto; }
+  .fc-panel .section-head { min-height: auto; gap: 6px; padding: 12px; }
+  .fc-panel .fc-tools { padding: 10px 12px; }
+  .fc-panel .fc-list { flex: auto; overflow: visible; }
+  .fc-list table, .fc-list tbody { display: block; min-width: 0; }
+  .fc-list thead { position: absolute; clip-path: inset(50%); width: 1px; height: 1px; overflow: hidden; }
+  .fc-list tr {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto;
+    gap: 9px;
+    align-items: center;
+    padding: 12px;
+    border-top: 1px solid var(--border);
+  }
+  .fc-list td { border: 0; padding: 0; max-width: none; }
+  .fc-list td:nth-child(2) { grid-column: span 2; }
+  .fc-list td:nth-child(3), .fc-list td:nth-child(4) { display: flex; gap: 6px; align-items: center; }
+  .fc-list td:nth-child(3)::before { content: '采集'; }
+  .fc-list td:nth-child(4)::before { content: '展示'; }
+  .fc-list td:nth-child(5), .fc-list td:nth-child(6) { grid-column: 1 / -1; font-size: 12px; }
+  .fc-list td:nth-child(6) { color: var(--muted); }
+  .fc-list td:nth-child(6)::before { content: '上次成功 · 北京时间 '; }
+  .fc-list td:nth-child(7) { grid-area: 2 / 3; }
 }

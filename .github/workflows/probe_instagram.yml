@@ -8,6 +8,7 @@ on:
         required: true
         type: string
   pull_request:
+    types: [opened]
     paths:
       - 'scripts/probe_instagram.py'
 

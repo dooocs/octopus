@@ -14,7 +14,7 @@ from crawler.sources.fitness_photos import (
     CREATORS, SUBSCRIPTIONS, FitnessPhotos, collect_creator, failure_summary, page, parse_instagram, parse_sina, published,
 )
 from infra.feed_creators import configure_feed, fitness_profiles, record_checks
-from scripts.collect_fitness import configuration, main, projection, raw_snapshot, store_photo
+from scripts.collect_fitness import configuration, latest_pointers, main, projection, raw_snapshot, store_photo
 
 
 class FitnessPhotosTest(unittest.TestCase):
@@ -174,6 +174,50 @@ class FitnessPhotosTest(unittest.TestCase):
         client.rpc.return_value = 1
         record_checks(client, roster, row["enrolled_at"], {}, {})
         self.assertEqual(client.rpc.call_args.args[1]["p_checks"], [{"key": "new-runner", "error": None, "posts": 0}])
+
+    def test_database_only_creator_reaches_archive_and_status_without_real_writes(self):
+        config = {**configuration("2026-12-01T00:00+08:00"), "id": "fitness"}
+        creator = {"creator_key": "new-runner", "platform": "instagram", "account": "new_runner",
+                   "profile_url": "https://www.instagram.com/new_runner/", "name": "Runner", "tag": "跑步",
+                   "lookback_hours": 24, "enrolled_at": "2026-12-12T01:00:00+08:00"}
+        tables, posts, client = MagicMock(), MagicMock(), MagicMock()
+        tables.select.return_value = [config]
+        posts.select.return_value = []
+        client.fetch_scraper_state.return_value = {"checked_through": {"paused": "2026-12-02"}}
+        client.rpc.return_value = 1
+        photo = {"url": "https://example.cdninstagram.com/1.jpg"}
+        def read(person, start, until):
+            from crawler.sources.fitness_photos import photo_record
+            return [photo_record(person, {"source": person["profile"] + "p/test/", "published": until.isoformat(),
+                                          "caption": "Running", "photos": [photo]})]
+        with (patch("sys.argv", ["collect_fitness"]),
+              patch("scripts.collect_fitness.SupabaseRestClient.from_env", return_value=client),
+              patch("scripts.collect_fitness.SupabaseTable", side_effect=[tables, posts]),
+              patch("scripts.collect_fitness._get_bucket"),
+              patch("infra.feed_creators.active_creators", return_value=[creator]),
+              patch("crawler.core.runner.get_adapter", return_value=FitnessPhotos),
+              patch("crawler.sources.fitness_photos.collect_creator", side_effect=read),
+              patch("scripts.collect_fitness.store_photo", return_value={**photo, "width": 60, "height": 80, "alt": ""}),
+              patch("scripts.collect_fitness.SupabaseOutput") as out,
+              patch("scripts.collect_fitness.translate_recent_fitness", return_value=(0, set())),
+              patch("scripts.collect_fitness.emit_changed") as emit):
+            main()
+        out.return_value.write.assert_called_once()
+        event, pointer = [call.args[0][0] for call in posts.upsert.call_args_list]
+        self.assertEqual((event["id"], pointer["id"]), ("fitness-post:new-runner:test", "fitness:new-runner"))
+        self.assertEqual((event["display_name"], event["media"][0]["tag"]), ("Runner", "跑步"))
+        checks = client.rpc.call_args.args[1]["p_checks"]
+        self.assertEqual(checks, [{"key": "new-runner", "error": None, "posts": 1}])
+        state = client.upsert_scraper_state.call_args.args[0]["state"]
+        self.assertEqual(set(state["checked_through"]), {"new-runner", "paused"})
+        self.assertNotIn("feed_profiles", state)
+        emit.assert_called_once_with(True)
+
+    def test_latest_post_pointers_include_creators_after_the_first_hundred(self):
+        table = MagicMock()
+        table.select.side_effect = [[{"id": f"fitness:{i:03d}"} for i in range(100)], [{"id": "fitness:100"}]]
+        self.assertEqual(len(latest_pointers(table)), 101)
+        self.assertEqual(table.select.call_args.args[0]["offset"], "100")
 
     def test_x_feed_uses_enabled_roster_and_leaves_unrelated_channels_alone(self):
         with patch("infra.feed_creators.SupabaseTable") as table:

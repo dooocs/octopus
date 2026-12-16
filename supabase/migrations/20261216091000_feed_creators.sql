@@ -75,6 +75,20 @@ insert into public.octp_feed_creators(creator_key,platform,account,name,tag,prof
 select k,platform,account,name,tag,url,'fitness',coalesce(active ? k,false) and k<>'yuri-yasui',
        k<>'yuri-yasui',coalesce((joined->>k)::timestamptz,started,now())
 from seeds left join source on true on conflict do nothing;
+-- Abort the transaction if a previously unknown active subscription would be lost.
+do $$
+begin
+ if exists (
+   select 1 from public.octp_scraper_configs c
+   cross join lateral jsonb_array_elements_text(c.input#>'{source,creators}') as active(key)
+   where c.sub_source_type='fitness_photo_creators' and c.archived_at is null
+     and not exists (select 1 from public.octp_feed_creators r
+                     where r.creator_key=active.key and r.platform<>'x')
+ ) then
+   raise exception 'Unmapped fitness subscription. Reconcile the existing creator registry before migration.';
+ end if;
+end $$;
+
 with handles as (
  select distinct lower(ltrim(trim(a),'@')) handle from public.octp_scraper_configs c
  cross join lateral jsonb_array_elements_text(c.input#>'{source,watch_accounts}') a

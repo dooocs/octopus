@@ -109,6 +109,18 @@ def emit_changed(changed):
             print(f"changed={'true' if changed else 'false'}", file=f)
 
 
+def latest_pointers(table):
+    pointers = {}
+    offset = 0
+    while True:
+        page = table.select({"select": POST_COLUMNS, "id": "like.fitness:*", "order": "id.asc",
+                             "limit": "100", "offset": str(offset)})
+        pointers.update((row["id"], row) for row in page)
+        if len(page) < 100:
+            return pointers
+        offset += len(page)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--bootstrap", action="store_true", help="Repair existing posts from their verified originals")
@@ -135,7 +147,7 @@ def main():
     print(f"Active creator subscriptions: {len(profiles)}", flush=True)
     day = now.date().isoformat()
     table = SupabaseTable(client, "proc_feed_posts")
-    pointers = {p["id"]: p for p in table.select({"select": POST_COLUMNS, "id": "like.fitness:*", "limit": "100"})}
+    pointers = latest_pointers(table)
     bucket = _get_bucket()
     if bucket is None:
         raise RuntimeError("OSS is required to publish original media")
