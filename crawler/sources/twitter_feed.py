@@ -46,6 +46,7 @@ from infra.gateways.oss import OSS_CUSTOM_DOMAIN, archive_media, archive_video
 
 from .spec_helpers import INTEGER, STRING_ARRAY, default_input, input_schema
 from .twitterapi_io import TwitterApiClient, media_of, parse_created_at, require_api_key
+from .x_local import select_windows
 
 SEARCH_ENDPOINT = "/twitter/tweet/advanced_search"
 MEDIA_PREFIX = "media/x"
@@ -220,26 +221,35 @@ class TwitterFeedAdapter(SourceAdapterBase):
         )
         max_pages = int(fetch.get("max_pages") or 25)
 
-        tweets: dict[str, dict[str, Any]] = {}
+        local = select_windows(ctx, config, since, until)
+        until = local.until
+        missing = [a for a in accounts if a not in local.accounts]
+        tweets = {key: item for key, (item, _) in local.tweets.items()}
+        requests = 0
         truncated: list[str] = []
-        with TwitterApiClient(require_api_key(), transport=self.transport) as client:
-            for batch in account_batches(accounts):
-                query = build_query(batch, since, until)
-                cursor = ""
-                for page in range(max_pages):
-                    body = client.get(SEARCH_ENDPOINT, {"query": query, "queryType": "Latest", "cursor": cursor})
-                    for raw in body.get("tweets") or []:
-                        if isinstance(raw, dict) and raw.get("id"):
-                            tweets[str(raw["id"])] = raw
-                    cursor = str(body.get("next_cursor") or "")
-                    if not body.get("has_next_page") or not cursor:
-                        break
-                else:
-                    truncated.append(",".join(batch))
-            requests = client.requests
+        if missing:
+            with TwitterApiClient(require_api_key(), transport=self.transport) as client:
+                for batch in account_batches(missing):
+                    query = build_query(batch, since, until)
+                    cursor = ""
+                    for page in range(max_pages):
+                        body = client.get(SEARCH_ENDPOINT, {"query": query, "queryType": "Latest", "cursor": cursor})
+                        if not isinstance(body.get("tweets"), list):
+                            raise RuntimeError("X feed response missing tweets")
+                        for raw in body["tweets"]:
+                            if isinstance(raw, dict) and raw.get("id"):
+                                tweets.setdefault(str(raw["id"]), raw)
+                        cursor = str(body.get("next_cursor") or "")
+                        if not body.get("has_next_page"):
+                            break
+                        if not cursor:
+                            raise RuntimeError("X feed page has no continuation token")
+                    else:
+                        truncated.append(",".join(batch))
+                requests = client.requests
 
         if truncated:
-            print(f"  ⚠️ twitter_feed: stopped after {max_pages} pages for {truncated}; raise fetch.max_pages if this repeats")
+            raise RuntimeError(f"X feed truncated after {max_pages} pages for {truncated}")
         print(
             f"  twitter_feed window {since.isoformat()} → {until.isoformat()}: "
             f"{len(tweets)} tweets in {requests} request(s)"
@@ -252,6 +262,8 @@ class TwitterFeedAdapter(SourceAdapterBase):
         for raw in sorted(tweets.values(), key=lambda t: str(t.get("id"))):
             record = self._to_record(raw, watched)
             if record is not None:
+                if str(raw["id"]) in local.tweets and raw.get("isReply"):
+                    record.extra["kind"] = KIND_THREAD
                 records.append(record)
         return records
 

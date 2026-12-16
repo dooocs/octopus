@@ -1,0 +1,56 @@
+// Exercise the browser scheduling decisions without opening X or using a logged-in profile.
+import {readFileSync} from 'node:fs';
+import {test} from "node:test";
+import assert from "node:assert/strict";
+import vm from "node:vm";
+
+const source = readFileSync(new URL("../scripts/x_latest.mjs", import.meta.url),"utf8");
+const start="2026-12-16T17:00:00Z", end="2026-12-16T18:00:00Z";
+const item={id:"123",handle:"Sam",kind:"original",text:"plain",at:"2026-12-16T17:55:00Z",countsKnown:true};
+const boundary={...item,id:"1",at:"2026-12-16T16:00:00Z"};
+async function run(rows, {error="", latest=true, detail=rows, empty=false}={}) {
+  let report, handoff=false, inPost=false;
+  const page={
+    goto:async url=>{inPost=url.includes("/status/")},
+    waitForFunction:async ()=>true,
+    mouse:{move:async()=>{},wheel:async()=>{}},
+    evaluate:async (fn,arg)=>{
+      const src=String(fn);
+      if(src.includes("unexpected host"))return error;
+      if(src.includes("aria-selected"))return {latest,query:"q"};
+      if(src.includes("No results for"))return empty;
+      if(src.includes("const rows = []"))return inPost?detail:rows;
+      throw Error("unexpected DOM read");
+    }
+  };
+  const context={
+    SPACE:"fixture",JOB:{kind:"feed",queries:["q"],max_pages:2,seconds:10,targets:["Sam","Bob"],start_at:start,end_at:end},
+    listTaskSpaces:async()=>[],createTaskSpace:async()=>({page:()=>page,handOff:async()=>{handoff=true}}),
+    console:{log:s=>{report=JSON.parse(s.slice("OCTP_RESULT ".length))}}
+  };
+  await vm.runInNewContext("(async () => {"+source+"})()", context);
+  return {...report,handoff};
+}
+test("full detail replaces folded preview, time boundary excludes old posts",async ()=>{
+  const result=await run([{...item,truncated:true},boundary],{detail:[{...item,text:"full text"}]});
+  assert.equal(result.complete,true);
+  assert.equal(result.items.length,1);
+  assert.equal(result.items[0].text,"full text");
+});
+test("no cursor advancement for blank, unordered, stalled or mismatched search",async ()=>{
+  for(const rows of [[],[item],[boundary,item],[{...item,handle:"unknown"},boundary]]){
+    assert.equal((await run(rows)).complete,false);
+  }
+  assert.equal((await run([item,boundary],{latest:false})).complete,false);
+  assert.equal((await run([],{empty:true})).complete,true);
+});
+test("a video leaves only its author for the cloud",async ()=>{
+  const result=await run([{...item,video:true}, {...item,id:"2",handle:"Bob"},boundary]);
+  assert.deepEqual(result.failed,["sam"]);
+  assert.deepEqual(result.items.map(r=>r.id),["2"]);
+});
+test("a login page or challenge pauses and hands control to the owner",async ()=>{
+  const result=await run([],{error:"manual check"});
+  assert.equal(result.complete,false);
+  assert.equal(result.handoff,true);
+});

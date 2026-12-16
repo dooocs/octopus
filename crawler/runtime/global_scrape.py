@@ -167,12 +167,19 @@ def run_global_scrape(args: argparse.Namespace) -> int:
                 state = client.fetch_scraper_state(str(config.get("id"))) if config.get("id") else {}
                 if roster and config["scraper"] == "fitness_photos":
                     state["feed_profiles"] = fitness_profiles(roster)
+                windows = ()
+                if (os.getenv("OCTP_X_LOCAL") == "1" and config.get("id")
+                        and config["scraper"] in ("twitter_feed", "twitter_twscrape")):
+                    # An empty list is a miss. A database error is not evidence of a miss:
+                    # do not buy results which may already exist or cannot be committed.
+                    windows = client.read_x_windows(config["id"])
                 result = run_config(
                     config,
                     args.date,
                     run_id=run_id,
                     task_id=task_id,
                     state=state,
+                    local_windows=windows,
                     on_stage=lambda stage: _update_task_safe(client, task_id, {"stage": stage}),
                 )
 

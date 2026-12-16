@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import argparse
+import os
 import unittest
 from unittest.mock import patch
 
@@ -118,6 +119,32 @@ class RuntimeTest(unittest.TestCase):
         self.assertEqual(client.runs[-1]["status"], "success")
         self.assertEqual(self._run(client), (0, ["normal"]))
         self.assertEqual(client.runs[-1]["status"], "partial")
+
+    def test_x_local_read_only_for_enabled_x_source(self):
+        client = FakeClient([_row("x_feed_accounts", True), dict(_row("news", True), scraper="rss")])
+        windows = ({"kind": "feed"},)
+        with patch.dict(os.environ, {"OCTP_X_LOCAL": "1"}), patch.object(
+                client, "read_x_windows", create=True, return_value=windows) as read, patch.object(
+                global_scrape.SupabaseRestClient, "from_env", return_value=client), patch(
+                "infra.feed_creators.active_creators", return_value=client.creators), patch.object(
+                global_scrape, "run_config", return_value=ScrapeTaskResult(rows=[], items_discovered=0,
+                    items_filtered=0, items_enriched=0, state={})) as run:
+            self.assertEqual(global_scrape.run_global_scrape(_args()), 0)
+            read.assert_called_once_with("id-x_feed_accounts")
+            self.assertEqual([c.kwargs["local_windows"] for c in run.call_args_list], [windows, ()])
+            read.reset_mock()
+            os.environ["OCTP_X_LOCAL"] = "0"
+            self.assertEqual(global_scrape.run_global_scrape(_args()), 0)
+            read.assert_not_called()
+
+    def test_x_receipt_read_failure_never_starts_paid_fetch(self):
+        client = FakeClient([_row("x_feed_accounts", True)])
+        with patch.dict(os.environ, {"OCTP_X_LOCAL":"1"}), patch.object(
+                client, "read_x_windows", create=True, side_effect=TimeoutError("receipt unavailable")):
+            with self.assertRaisesRegex(TimeoutError, "receipt unavailable"):
+                self._run(client, write_supabase=True)
+            self.assertEqual(client.states, [])
+            self.assertEqual(client.runs[-1]["status"], "failed")
 
     def test_no_enabled_accounts_does_not_fall_back_to_old_config(self):
         client = FakeClient([_row("x_feed_accounts", True)])

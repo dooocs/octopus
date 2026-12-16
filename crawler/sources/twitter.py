@@ -12,6 +12,7 @@ from crawler.core.registry import register_adapter
 
 from .spec_helpers import INTEGER, STRING_ARRAY, default_input, input_schema
 from .twitterapi_io import TwitterApiRetryableError, check_response, parse_created_at, require_api_key
+from .x_local import select_windows
 
 _SEM = asyncio.Semaphore(5)
 
@@ -67,15 +68,26 @@ class TwitterAdapter(SourceAdapterBase):
     def discover(self, ctx: RunContext, config: ScraperConfig) -> list[SourceRecord]:
         # Errors propagate: a missing key, an exhausted balance or an API error
         # fails the task instead of looking like "no new tweets".
-        return asyncio.run(self._fetch_all(config))
+        return asyncio.run(self._fetch_all(config, ctx))
 
-    async def _fetch_all(self, config: ScraperConfig) -> list[SourceRecord]:
-        api_key = require_api_key()
+    async def _fetch_all(self, config: ScraperConfig, ctx: RunContext) -> list[SourceRecord]:
         max_age = int(config.input.fetch.get("max_age_days") or 2)
-        cutoff = datetime.now(timezone.utc) - timedelta(days=max_age)
+        now = datetime.now(timezone.utc)
+        cutoff = now - timedelta(days=max_age)
+        local = select_windows(ctx, config, cutoff, now)
         seen: set[str] = set()
         lock = asyncio.Lock()
         records: list[SourceRecord] = []
+        for raw, via in local.tweets.values():
+            record = self._to_record(self._from_api_response(raw), cutoff, seen, discover_via=via)
+            if record:
+                records.append(record)
+        keywords = [str(k) for k in config.input.source.get("tracked_keywords", []) if k not in local.keywords]
+        accounts = [str(a) for a in config.input.source.get("watch_accounts", [])
+                    if str(a).strip().lstrip("@").lower() not in local.accounts]
+        if not keywords and not accounts:
+            return records
+        api_key = require_api_key()
 
         async with httpx.AsyncClient(base_url=self.BASE_URL, headers={"X-API-Key": api_key}, timeout=30.0) as client:
             self._client = client
@@ -100,8 +112,6 @@ class TwitterAdapter(SourceAdapterBase):
                             async with lock:
                                 records.append(record)
 
-            keywords = [str(item) for item in config.input.source.get("tracked_keywords", [])]
-            accounts = [str(item) for item in config.input.source.get("watch_accounts", [])]
             await asyncio.gather(*[search_keyword(keyword) for keyword in keywords])
             await asyncio.gather(*[fetch_account(account) for account in accounts])
         return records
@@ -176,9 +186,9 @@ class TwitterAdapter(SourceAdapterBase):
         )
 
     def _to_record(self, tweet: _Tweet, cutoff: datetime, seen: set[str], *, discover_via: str) -> SourceRecord | None:
-        if tweet.url in seen or tweet.created_at < cutoff or tweet.is_reply:
+        if tweet.id in seen or tweet.created_at < cutoff or tweet.is_reply:
             return None
-        seen.add(tweet.url)
+        seen.add(tweet.id)
         return SourceRecord(
             identity=f"tweet:{tweet.id}",
             url=tweet.url,

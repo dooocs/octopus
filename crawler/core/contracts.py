@@ -148,6 +148,7 @@ class RunContext:
     task_id: str | None = None
     state: dict[str, Any] = field(default_factory=dict)
     diagnostics: dict[str, Any] = field(default_factory=dict)
+    local_windows: tuple[dict[str, Any], ...] = ()
 
 
 @dataclass

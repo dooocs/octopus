@@ -126,6 +126,15 @@ class SupabaseRestClient:
         response.raise_for_status()
         return response.json()
 
+    def read_x_windows(self, config_id: str) -> tuple[dict[str, Any], ...]:
+        response = http_post(self._table_url("rpc/octp_x_local_read"), headers=self.headers,
+                             json={"p_id": config_id}, timeout=12, retries=2)
+        response.raise_for_status()
+        data = response.json()
+        if not isinstance(data, list):
+            raise TypeError("Expected a list of X collection windows")
+        return tuple(data)
+
     def fetch_enabled_config_rows(self) -> list[dict[str, Any]]:
         response = http_get(
             self._table_url(CONFIG_TABLE),

@@ -14,6 +14,7 @@ def run_config(
     run_id: str | None = None,
     task_id: str | None = None,
     state: dict[str, Any] | None = None,
+    local_windows: tuple[dict[str, Any], ...] = (),
     on_stage: Callable[[str], None] | None = None,
 ) -> ScrapeTaskResult:
     config = ScraperConfig.from_mapping(config_row)
@@ -27,7 +28,8 @@ def run_config(
     validate_config(adapter_cls.spec, config)
 
     adapter = adapter_cls()
-    ctx = RunContext(snapshot_date=snapshot_date, run_id=run_id, task_id=task_id, state=state or {})
+    ctx = RunContext(snapshot_date=snapshot_date, run_id=run_id, task_id=task_id,
+                     state=state or {}, local_windows=local_windows)
     if on_stage:
         on_stage("discover")
     records = adapter.discover(ctx, config)
