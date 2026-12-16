@@ -2,8 +2,6 @@ name: Deal Sources
 
 # Detached from Daily Sources. A partial deal run must never change the daily receipt.
 on:
-  schedule:
-    - cron: "17 23 * * *" # 07:17 Asia/Shanghai
   workflow_dispatch:
     inputs:
       only:
@@ -42,7 +40,7 @@ jobs:
           SUPABASE_URL: ${{ secrets.ALIYUN_SUPABASE_URL }}
           SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.ALIYUN_SUPABASE_SERVICE_ROLE_KEY }}
           ONLY: ${{ inputs.only }}
-          WRITE: ${{ github.event_name == 'schedule' || inputs.write_supabase }}
+          WRITE: ${{ inputs.write_supabase }}
         run: |
           args=(--only "$ONLY")
           if [[ "$WRITE" == "true" ]]; then args+=(--write-supabase); fi

@@ -68,7 +68,7 @@ until = now
 ```
 
 - 正常情况下与需求一致：06:00 那次的游标是 01:00 那次留下的，所以抓的是 01:00–06:00；其余每次抓一小时。
-- GitHub 定时任务延迟或跳过一次时不会漏抓。窗口重叠 5 分钟带来的重复数据，由 `raw_items` 主键去重。
+- Cloudflare 定时触发延迟或跳过一次时不会漏抓。窗口重叠 5 分钟带来的重复数据，由 `raw_items` 主键去重。
 - 只有任务成功才推进游标。失败的那次，下次运行会把它的窗口一起补上。
 
 ### 4.2 查询：合并账号、按窗口搜索
@@ -117,17 +117,7 @@ queryType = Latest，翻页直到 has_next_page = false
 
 ### 4.6 调度
 
-新建 workflow `feed_collect.yml`（与 Global Scrape 分开）：
-
-```yaml
-on:
-  schedule:
-    - cron: "0 22,23,0-17 * * *"   # UTC，对应北京时间 06:00–次日 01:00
-  workflow_dispatch: {}
-concurrency:
-  group: feed-pipeline
-  cancel-in-progress: false
-```
+Cloudflare Worker `amazingindex-scheduler` 每天北京时间 06:00 至次日 01:00 整点通过 `workflow_dispatch` 触发 `feed_collect.yml`，传入 `write_supabase=true`、`include_disabled=false`。保留 `feed-pipeline` 并发组和手动运行入口。调度表、暂停和补跑步骤见 [ahaIndexSync](https://github.com/dooocs/ahaIndexSync/tree/main/cloudflare/scheduler)。
 
 同一个 job 里依次执行：只跑 `x_feed_accounts` 这一条配置的采集 → 动态加工流程 → 通知 ahaIndex2 发布。任何一步失败，后面的步骤都不执行。
 
