@@ -26,6 +26,8 @@ def load_creators(filename):
 
 SUBSCRIPTIONS = load_creators("subscriptions.json")
 CREATORS = {**load_creators("creators.json"), **SUBSCRIPTIONS}
+# Persisted subscriptions can still refer to a retired profile before bootstrap runs.
+RETIRED_CREATORS = {"yuri-yasui"}
 SHANGHAI = ZoneInfo("Asia/Shanghai")
 EXCLUDE = re.compile(r"教程|讲解|怎么练|动作分解|跟练|纠正|教学|优惠|抽奖|购买|领券|下单|链接在|转发微博|sponsored|discount|promo code|how to|tutorial|link in bio|paid partnership|#ad\b", re.I)
 PROFILE_HEADERS = {"User-Agent": "AmazingIndex/1.0 (+https://www.amazingindex.com/about)", "Accept": "text/html"}
@@ -295,7 +297,7 @@ class FitnessPhotos(SourceAdapterBase):
         enrolled = published(start) if start else until - timedelta(days=1)
         joined = config.input.fetch.get("enrolled_at", {})
         cursors = ctx.state.get("checked_through", {})
-        people = [CREATORS[key] for key in config.input.source["creators"]]
+        people = [CREATORS[key] for key in config.input.source["creators"] if key not in RETIRED_CREATORS]
         records = []
         failures = []
         with ThreadPoolExecutor(max_workers=3) as web, ThreadPoolExecutor(max_workers=1) as instagram:

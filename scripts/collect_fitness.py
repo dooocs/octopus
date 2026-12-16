@@ -11,7 +11,9 @@ from PIL import Image
 from crawler.core.contracts import RunContext, ScraperConfig
 from crawler.core.runner import run_config
 from crawler.outputs import SupabaseOutput
-from crawler.sources.fitness_photos import CREATORS, SHANGHAI, SUBSCRIPTIONS, FitnessPhotos, photo_record, published, source_photo
+from crawler.sources.fitness_photos import (
+    CREATORS, RETIRED_CREATORS, SHANGHAI, SUBSCRIPTIONS, FitnessPhotos, photo_record, published, source_photo,
+)
 from infra.gateways.http_transport import http_get
 from infra.gateways.oss import _get_bucket, media_url
 from infra.supabase import CONFIG_TABLE, SupabaseRestClient, SupabaseTable, runtime_config_from_row
@@ -35,11 +37,12 @@ def enroll_subscriptions(configs, row, now):
     source, fetch = settings["source"], settings["fetch"]
     enrolled_at = fetch.get("enrolled_at", {})
     pending = [key for key in SUBSCRIPTIONS if key not in enrolled_at]
-    if not pending:
+    removed = RETIRED_CREATORS.intersection(source["creators"])
+    if not pending and not removed:
         return row
-    # Store the start times and enable the accounts in the same guarded update.
+    # Reconcile active subscriptions and start times in the same guarded update.
     # Keeping these dates also respects later removals from the active creator list.
-    creators = list(dict.fromkeys([*source["creators"], *pending]))
+    creators = [key for key in dict.fromkeys([*source["creators"], *pending]) if key not in RETIRED_CREATORS]
     settings = {
         **settings,
         "source": {**source, "creators": creators},
@@ -47,7 +50,8 @@ def enroll_subscriptions(configs, row, now):
     }
     configs.update({"id": f"eq.{row['id']}", "updated_date": f"eq.{row['updated_date']}"},
                    {"input": settings}, require_match=True)
-    print(f"Enrolled {', '.join(pending)} from {now.isoformat()}. Active creator subscriptions: {len(creators)}", flush=True)
+    print(f"Enrolled: {', '.join(pending) or 'none'}. Removed: {', '.join(sorted(removed)) or 'none'}. "
+          f"Active creator subscriptions: {len(creators)}", flush=True)
     return {**row, "input": settings}
 
 
