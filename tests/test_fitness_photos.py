@@ -69,9 +69,10 @@ class FitnessPhotosTest(unittest.TestCase):
                 collect_creator(person, since, until)
 
     def test_ameba_requires_the_matching_article_and_its_own_cover(self):
-        person = CREATORS["yuri-yasui"]
+        person = {"key": "runner", "account": "runner", "platform": "ameba", "profile": "https://ameblo.jp/runner/",
+                  "name": "Runner", "tag": "跑步"}
         url = person["profile"] + "entry-123.html"
-        cover = "https://stat.ameba.jp/user_images/20261210/23/yuriyasui/a/b/image.jpg"
+        cover = "https://stat.ameba.jp/user_images/20261210/23/runner/a/b/image.jpg"
         doc = etree.fromstring(f'<rss><channel><link>{person["profile"]}</link>'
                                f'<item><title>原題</title><link>{url}</link>'
                                '<pubDate>Thu, 10 Dec 2026 23:59:16 +0900</pubDate></item></channel></rss>'.encode())
@@ -84,7 +85,7 @@ class FitnessPhotosTest(unittest.TestCase):
             self.assertEqual((row.url, row.content, row.context_content["published"]),
                              (url, "原題", "2026-12-10T22:59:16+08:00"))
             self.assertEqual(row.extra["photos"], [{"url": cover}])
-        with patch("crawler.sources.fitness_photos.page", side_effect=[doc, article(url, cover.replace("yuriyasui", "other"))]):
+        with patch("crawler.sources.fitness_photos.page", side_effect=[doc, article(url, cover.replace("runner", "other"))]):
             self.assertEqual(collect_creator(person, since, until), [])
         with patch("crawler.sources.fitness_photos.page", side_effect=[doc, article(url + "?wrong", cover)]):
             with self.assertRaisesRegex(ValueError, "permalink"):
@@ -124,9 +125,26 @@ class FitnessPhotosTest(unittest.TestCase):
         self.assertIs(enroll_subscriptions(configs, result, now + timedelta(days=1)), result)
         self.assertEqual(configs.update.call_count, 1)
 
+    def test_retired_creator_is_skipped_then_removed_once_from_existing_subscriptions(self):
+        now = published("2026-12-10T10:03+08:00")
+        row = {**configuration(now.isoformat()), "id": "fitness", "updated_date": "revision"}
+        self.assertNotIn("yuri-yasui", row["input"]["source"]["creators"])
+        row["input"]["source"] = {"creators": ["chen-nuanyang", "yuri-yasui", "tomo-okabe"]}
+        row["input"]["fetch"]["enrolled_at"] = dict.fromkeys([*SUBSCRIPTIONS, "yuri-yasui"], now.isoformat())
+        with patch("crawler.sources.fitness_photos.collect_creator", return_value=[]) as collect:
+            FitnessPhotos().discover(RunContext("2026-12-10"), ScraperConfig.from_mapping(row))
+            self.assertCountEqual([c.args[0]["key"] for c in collect.call_args_list], ["chen-nuanyang", "tomo-okabe"])
+        configs = MagicMock()
+        result = enroll_subscriptions(configs, row, now)
+        self.assertEqual(result["input"]["source"]["creators"], ["chen-nuanyang", "tomo-okabe"])
+        self.assertEqual(result["input"]["fetch"], row["input"]["fetch"])
+        self.assertIs(enroll_subscriptions(configs, result, now), result)
+        configs.update.assert_called_once_with({"id": "eq.fitness", "updated_date": "eq.revision"},
+                                               {"input": result["input"]}, require_match=True)
+
     def test_daily_window_respects_enrollment_and_individual_checkpoints(self):
         settings = configuration("2025-01-01T00:00+08:00")
-        keys = ["chen-nuanyang", "tanshui-wu", "shiying-vivi", "yuri-yasui", "shim-euddeum"]
+        keys = ["chen-nuanyang", "tanshui-wu", "shiying-vivi", "tomo-okabe", "shim-euddeum"]
         settings["input"]["source"] = {"creators": keys}
         enrolled = "2026-12-01T12:35:03+08:00"
         advanced = "2026-12-02T08:20:00+08:00"
