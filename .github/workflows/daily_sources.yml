@@ -3,8 +3,6 @@ name: Daily Sources
 # Collect dated observations for subscribers. Sync reads them on its own schedule.
 
 on:
-  schedule:
-    - cron: "40 16 * * *" # UTC; 00:40 Asia/Shanghai
   workflow_dispatch:
     inputs:
       write:
@@ -28,7 +26,7 @@ jobs:
       OSS_ACCESS_KEY_ID: ${{ secrets.OSS_ACCESS_KEY_ID }}
       OSS_ACCESS_KEY_SECRET: ${{ secrets.OSS_ACCESS_KEY_SECRET }}
       TAVILY_API_KEY: ${{ secrets.TAVILY_API_KEY }}
-      WRITE: ${{ github.event_name == 'schedule' || inputs.write }}
+      WRITE: ${{ inputs.write }}
 
       SUPABASE_URL: ${{ secrets.ALIYUN_SUPABASE_URL }}
       SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.ALIYUN_SUPABASE_SERVICE_ROLE_KEY }}

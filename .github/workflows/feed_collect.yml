@@ -8,8 +8,6 @@ name: Feed Collect
 # cursor does not move, so the next run covers the missed window too.
 
 on:
-  schedule:
-    - cron: "0 22,23,0-17 * * *" # UTC; 06:00–01:00 Asia/Shanghai
   workflow_dispatch:
     inputs:
       write_supabase:
@@ -57,7 +55,7 @@ jobs:
       - name: Collect the feed window
         run: |
           args=(--only x_feed_accounts --fail-on-error --output outputs/feed/raw_items.jsonl)
-          if [[ "${{ github.event_name }}" == "schedule" || "${{ inputs.write_supabase }}" == "true" ]]; then
+          if [[ "${{ inputs.write_supabase }}" == "true" ]]; then
             args+=(--write-supabase)
           fi
           if [[ "${{ inputs.include_disabled }}" == "true" ]]; then
@@ -73,7 +71,7 @@ jobs:
           TYPESAFE_API_KEY: ${{ secrets.TYPESAFE_API_KEY || secrets.JEV_API_KEY }}
         # Reads the last 24 hours of observations, so a failed hour is repaired by
         # the next run. A no-op while the feed_digest pipeline is disabled.
-        if: github.event_name == 'schedule' || inputs.write_supabase
+        if: inputs.write_supabase
         run: |
           if [[ "${{ inputs.include_disabled }}" == "true" ]]; then
             python -m scripts.run_pipeline feed_digest --include-disabled
@@ -85,7 +83,7 @@ jobs:
         # Feed Deploy in ahaIndex2 rebuilds and uploads only /feed. Without
         # GH_PAT (a token that may dispatch to ahaIndex2) its hourly schedule
         # still publishes, a little later.
-        if: github.event_name == 'schedule' || inputs.write_supabase
+        if: inputs.write_supabase
         env:
           GH_PAT: ${{ secrets.GH_PAT }}
         run: |

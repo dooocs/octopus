@@ -10,8 +10,6 @@ on:
       - 'processing/feed_translation.py'
       - 'processing/fitness_translation.py'
       - '.github/workflows/fitness_photos.yml'
-  schedule:
-    - cron: '17 0 * * *' # daily at 08:17 Asia/Shanghai
   workflow_dispatch:
 
 concurrency:
