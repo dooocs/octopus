@@ -91,16 +91,19 @@ class ManualCheck(Exception):
 
 def browser(script):
     proc = subprocess.run([str(EGO), "nodejs"], input=script, text=True, capture_output=True, timeout=120)
-    if proc.returncode or "user_control]" in proc.stdout:
+    # Ego Lite can route console.log and the final task status to stderr.
+    output = proc.stdout + "\n" + proc.stderr
+    if proc.returncode or "user_control]" in output:
         raise ManualCheck("browser control unavailable")
-    return proc.stdout
+    return output
 
 
 def collect(window, queries):
     job = window | {"queries": queries, "max_pages": 55, "seconds": 85}
     prefix = f"const SPACE={json.dumps(SPACE)},JOB={json.dumps(job)};\n"
     output = browser(prefix + SCRIPT.read_text())
-    line = next((s for s in output.splitlines() if s.startswith("OCTP_RESULT ")), None)
+    # JSON can contain literal Unicode line separators in tweet text.
+    line = next((s for s in output.split("\n") if s.startswith("OCTP_RESULT ")), None)
     if not line:
         raise ManualCheck("missing browser report")
     result = json.loads(line.removeprefix("OCTP_RESULT "))

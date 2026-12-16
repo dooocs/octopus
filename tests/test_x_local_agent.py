@@ -38,6 +38,18 @@ class AgentTest(unittest.TestCase):
         self.assertIn("min_faves:145", queries[0])
         self.assertEqual(agent.stamp(window["start_at"]), self.now - timedelta(days=2))
 
+    def test_ego_report_and_control_status_on_either_stream(self):
+        (window, queries), = agent.make_plan([self.cfg], self.now, "feed", 1)
+        report = 'OCTP_RESULT {"complete":true,"items":[],"failed":[],"note":"a\u2028b"}\n'
+        with patch.object(agent.subprocess, "run") as execute:
+            proc = execute.return_value
+            proc.returncode = 0
+            for proc.stdout, proc.stderr in [("", report), (report, "")]:
+                self.assertTrue(agent.collect(window, queries)["complete"])
+            proc.stderr = '[8 "Octopus X local" user_control]'
+            with self.assertRaises(agent.ManualCheck):
+                agent.collect(window, queries)
+
     def test_partial_window_and_access_block(self):
         (window, queries), = agent.make_plan([self.cfg], self.now, "feed", 1)
         def reply(**kv):
