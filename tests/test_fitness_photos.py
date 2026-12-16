@@ -10,7 +10,9 @@ from lxml import etree, html
 from PIL import Image
 
 from crawler.core.contracts import RunContext, ScraperConfig
-from crawler.sources.fitness_photos import CREATORS, SUBSCRIPTIONS, FitnessPhotos, collect_creator, page, parse_instagram, parse_sina, published
+from crawler.sources.fitness_photos import (
+    CREATORS, SUBSCRIPTIONS, FitnessPhotos, collect_creator, failure_summary, page, parse_instagram, parse_sina, published,
+)
 from scripts.collect_fitness import configuration, enroll_subscriptions, main, projection, raw_snapshot, store_photo
 
 
@@ -40,6 +42,26 @@ class FitnessPhotosTest(unittest.TestCase):
         self.assertEqual(len(post["photos"]), 3)
         self.assertEqual(post["photos"][2]["url"], "https://test.cdninstagram.com/2.jpg")
         self.assertIsNone(parse_instagram({"account": "other"}, "code", doc))
+
+    def test_instagram_diagnostics_distinguish_profile_and_post_without_exposing_urls(self):
+        response = requests.Response()
+        response.status_code = 429
+        response.url = "https://www.instagram.com/runner/?private=value"
+        error = requests.HTTPError("private", response=response)
+        self.assertEqual(failure_summary(error), "HTTP 429, Instagram profile, redirects=0, Retry-After=absent")
+        original = requests.Response()
+        original.url = "https://www.instagram.com/p/abc/?private=value"
+        response.history = [original]
+        response.headers["Retry-After"] = "300"
+        self.assertEqual(failure_summary(error), "HTTP 429, Instagram post, redirects=1, Retry-After=300s")
+        self.assertEqual(failure_summary(ValueError("private")), "ValueError")
+        doc = html.fromstring("<html><body>no posts</body></html>")
+        with patch("crawler.sources.fitness_photos.page", return_value=doc), self.assertRaises(ValueError) as caught:
+            collect_creator(CREATORS["na-rin"], published("2026-12-15"), published("2026-12-16"))
+        self.assertIn("Instagram profile", failure_summary(caught.exception))
+        with self.assertRaises(ValueError) as caught:
+            parse_instagram(CREATORS["na-rin"], "abc", doc)
+        self.assertIn("Instagram post", failure_summary(caught.exception))
 
     def test_naver_reads_the_enrolled_authors_recent_title_and_own_feed_cover(self):
         person = CREATORS["kim-nayoung-runner"]
@@ -124,6 +146,23 @@ class FitnessPhotosTest(unittest.TestCase):
         settings["source"]["creators"].remove("tanshui-wu")
         self.assertIs(enroll_subscriptions(configs, result, now + timedelta(days=1)), result)
         self.assertEqual(configs.update.call_count, 1)
+
+    def test_new_instagram_subscriptions_enroll_once_with_one_day_of_history(self):
+        now = published("2026-12-16T17:00+08:00")
+        expected = {"na-rin": ("Na Rin", "rrin___175"), "yuri-nakajima": ("中嶋友里", "yuri1229")}
+        for key, (name, account) in expected.items():
+            person = SUBSCRIPTIONS[key]
+            self.assertEqual((person["name"], person["account"], person["platform"]), (name, account, "instagram"))
+            self.assertEqual(person["profile"], f"https://www.instagram.com/{account}/")
+            self.assertEqual(person["initial_lookback_hours"], 24)
+        row = {**configuration("2026-12-01T00:00+08:00"), "id": "fitness", "updated_date": "revision"}
+        row["input"]["source"] = {"creators": ["chen-nuanyang"]}
+        row["input"]["fetch"]["enrolled_at"] = dict.fromkeys(SUBSCRIPTIONS.keys() - expected.keys(), now.isoformat())
+        configs = MagicMock()
+        updated = enroll_subscriptions(configs, row, now)
+        self.assertCountEqual(updated["input"]["source"]["creators"], ["chen-nuanyang", *expected])
+        self.assertIs(enroll_subscriptions(configs, updated, now), updated)
+        configs.update.assert_called_once()
 
     def test_retired_creator_is_skipped_then_removed_once_from_existing_subscriptions(self):
         now = published("2026-12-10T10:03+08:00")

@@ -75,5 +75,23 @@
     "profile": "https://www.instagram.com/aya_fitness/",
     "tag": "日本 · 功能性训练",
     "initial_lookback_hours": 24
+  },
+  {
+    "key": "na-rin",
+    "name": "Na Rin",
+    "account": "rrin___175",
+    "platform": "instagram",
+    "profile": "https://www.instagram.com/rrin___175/",
+    "tag": "韩国 · 健身日常",
+    "initial_lookback_hours": 24
+  },
+  {
+    "key": "yuri-nakajima",
+    "name": "中嶋友里",
+    "account": "yuri1229",
+    "platform": "instagram",
+    "profile": "https://www.instagram.com/yuri1229/",
+    "tag": "日本 · 越野跑",
+    "initial_lookback_hours": 24
   }
 ]

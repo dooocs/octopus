@@ -55,6 +55,33 @@ def retry_delay(header):
         return None
 
 
+class InstagramPageError(ValueError):
+    """A static diagnostic, never text from the upstream page."""
+
+
+def failure_summary(exc):
+    if isinstance(exc, InstagramPageError):
+        return str(exc)
+    if not isinstance(exc, requests.HTTPError) or exc.response is None:
+        return type(exc).__name__
+    response = exc.response
+    status = f"HTTP {response.status_code}"
+    # Identify the original request even when the response followed a redirect.
+    # Do not log URLs, request headers, or response bodies.
+    original = response.history[0] if response.history else response
+    url = urlsplit(original.url or "")
+    if url.hostname != "www.instagram.com":
+        return status
+    stage = "post" if url.path.startswith("/p/") else "profile"
+    status += f", Instagram {stage}, redirects={len(response.history)}"
+    if response.status_code == 429:
+        header = response.headers.get("Retry-After")
+        seconds = retry_delay(header) if header else None
+        wait = f"{seconds}s" if seconds is not None else ("invalid" if header else "absent")
+        status += f", Retry-After={wait}"
+    return status
+
+
 def page(url, *, rss=False):
     headers = {**PROFILE_HEADERS, "Accept": "application/rss+xml, application/xml, text/xml"} if rss else PROFILE_HEADERS
     for attempt in range(2):
@@ -131,7 +158,7 @@ def listing(person):
                 day = datetime.strptime(date_match[1], "%B %d, %Y").date().isoformat() if date_match else None
                 owned.setdefault(match[1], day)
     if not owned:
-        raise ValueError("public Instagram timeline unavailable")
+        raise InstagramPageError("Instagram profile: no identifiable photo posts")
     yield from owned.items()
 
 
@@ -177,13 +204,13 @@ def parse_instagram(person, post_id, doc):
     url = f"https://www.instagram.com/{account}/p/{post_id}/"
     canonical = doc.xpath('//meta[@property="og:url"]/@content')
     if not canonical:
-        raise ValueError("public Instagram post unavailable")
+        raise InstagramPageError("Instagram post: missing canonical URL")
     if canonical[0].rstrip("/") != url.rstrip("/"):
         return None
     media = next((m for m in public_media_objects(doc, post_id)
                   if m["code"] == post_id and m["user"].get("username") == account), None)
     if not media or not media.get("taken_at") or "caption" not in media:
-        raise ValueError("public Instagram original caption unavailable")
+        raise InstagramPageError("Instagram post: missing owner media, timestamp or caption")
     caption = media["caption"]
     if caption is not None and (not isinstance(caption, dict) or not isinstance(caption.get("text"), str)):
         return None
@@ -317,8 +344,7 @@ class FitnessPhotos(SourceAdapterBase):
                     cursors[person["key"]] = until.isoformat()
                 except Exception as exc:
                     failures.append(person["key"])
-                    status = f"HTTP {exc.response.status_code}" if isinstance(exc, requests.HTTPError) and exc.response is not None else type(exc).__name__
-                    print(f'::warning::{person["name"]}: could not read public posts ({status})', flush=True)
+                    print(f'::warning::{person["name"]}: could not read public posts ({failure_summary(exc)})', flush=True)
         ctx.state["checked_through"] = cursors
         ctx.state["unavailable"] = failures
         return records
