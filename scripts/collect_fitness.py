@@ -1,5 +1,6 @@
 """Publish original photo posts and a latest-post pointer for each subscribed creator."""
 import argparse
+from collections import Counter
 import hashlib
 import io
 import json
@@ -12,9 +13,10 @@ from crawler.core.contracts import RunContext, ScraperConfig
 from crawler.core.runner import run_config
 from crawler.outputs import SupabaseOutput
 from crawler.sources.fitness_photos import (
-    CREATORS, RETIRED_CREATORS, SHANGHAI, SUBSCRIPTIONS, FitnessPhotos, photo_record, published, source_photo,
+    CREATORS, SHANGHAI, FitnessPhotos, photo_record, published, source_photo,
 )
 from infra.gateways.http_transport import http_get
+from infra.feed_creators import configure_feed, fitness_profiles, record_checks
 from infra.gateways.oss import _get_bucket, media_url
 from infra.supabase import CONFIG_TABLE, SupabaseRestClient, SupabaseTable, runtime_config_from_row
 from processing.fitness_translation import is_native, translate_recent_fitness
@@ -30,29 +32,6 @@ def configuration(since):
     return {"name": "运动日常 · 照片", "scraper": "fitness_photos", "enabled": True, "source_type": "social",
             "sub_source_type": SLUG, "item_type": "post", "input_schema_version": 1,
             "input": {**FitnessPhotos.spec.default_input, "fetch": {"since": since}}}
-
-
-def enroll_subscriptions(configs, row, now):
-    settings = row["input"]
-    source, fetch = settings["source"], settings["fetch"]
-    enrolled_at = fetch.get("enrolled_at", {})
-    pending = [key for key in SUBSCRIPTIONS if key not in enrolled_at]
-    removed = RETIRED_CREATORS.intersection(source["creators"])
-    if not pending and not removed:
-        return row
-    # Reconcile active subscriptions and start times in the same guarded update.
-    # Keeping these dates also respects later removals from the active creator list.
-    creators = [key for key in dict.fromkeys([*source["creators"], *pending]) if key not in RETIRED_CREATORS]
-    settings = {
-        **settings,
-        "source": {**source, "creators": creators},
-        "fetch": {**fetch, "enrolled_at": {**enrolled_at, **dict.fromkeys(pending, now.isoformat())}},
-    }
-    configs.update({"id": f"eq.{row['id']}", "updated_date": f"eq.{row['updated_date']}"},
-                   {"input": settings}, require_match=True)
-    print(f"Enrolled: {', '.join(pending) or 'none'}. Removed: {', '.join(sorted(removed)) or 'none'}. "
-          f"Active creator subscriptions: {len(creators)}", flush=True)
-    return {**row, "input": settings}
 
 
 def native_id(url):
@@ -100,7 +79,7 @@ def store_photo(bucket, photo, source_url):
     return {"type": "photo", "url": media_url(key), "width": width, "height": height, "alt": photo.get("alt", "")}
 
 
-def projection(row, media):
+def projection(row, media, profiles=CREATORS):
     meta = row["context_content"]
     # The first real attachment carries the post's source metadata in the existing feed schema.
     media = [{**media[0], **meta}, *media[1:]]
@@ -109,15 +88,15 @@ def projection(row, media):
     text = row["content"] or ""
     digest = hashlib.sha256(json.dumps([text, media], ensure_ascii=False, sort_keys=True).encode()).hexdigest()
     return {"id": f"fitness-post:{key}:{native_id(row['url'])}", "raw_item_ids": [row["id"]],
-            "author": "fitness-" + key, "display_name": CREATORS[key]["name"], "avatar_url": None,
+            "author": "fitness-" + key, "display_name": profiles[key]["name"], "avatar_url": None,
             "published_at": stamp, "updated_at": stamp, "url": row["url"], "text_original": text,
             "text_zh": "", "media": media, "content_hash": digest, "prompt_version": 2}
 
 
-def archive_row(row, client, bucket):
+def archive_row(row, client, bucket, profiles):
     photos = row["extra"]["photos"]
     media = [store_photo(bucket, photo, row["url"]) for photo in photos]
-    post = projection(row, media)
+    post = projection(row, media, profiles)
     # Persist the source links and same-origin copies without saving expiring CDN delivery parameters.
     clean = {**row, "extra": {"media": [{k: m[k] for k in ("url", "width", "height", "alt")} for m in media]}}
     SupabaseOutput(client).write([clean])
@@ -146,8 +125,14 @@ def main():
         print("Fitness subscription paused")
         emit_changed(False)
         return
-    row = enroll_subscriptions(configs, matches[0], now) if args.bootstrap else matches[0]
-    config = runtime_config_from_row(row)
+    config = runtime_config_from_row(matches[0])
+    roster = configure_feed(client, config)
+    if not roster:
+        print("No enabled fitness accounts")
+        emit_changed(False)
+        return
+    profiles = fitness_profiles(roster)
+    print(f"Active creator subscriptions: {len(profiles)}", flush=True)
     day = now.date().isoformat()
     table = SupabaseTable(client, "proc_feed_posts")
     pointers = {p["id"]: p for p in table.select({"select": POST_COLUMNS, "id": "like.fitness:*", "limit": "100"})}
@@ -166,15 +151,16 @@ def main():
             if existing and is_native(existing):
                 continue
             try:
-                person = CREATORS[key]
-                if not existing and "source" not in person:
+                # Only the original archive fixtures have a bootstrap post.
+                if key not in CREATORS or "source" not in CREATORS[key]:
                     continue
+                person = {**CREATORS[key], **profiles[key]}
                 original = person
                 if existing and existing["url"] != person.get("source"):
                     original = source_photo(person, native_id(existing["url"]))
                 if not original or (existing and original["source"] != existing["url"]):
                     raise ValueError("could not verify current post")
-                post = archive_row(raw_snapshot(config, person, original, day), client, bucket)
+                post = archive_row(raw_snapshot(config, person, original, day), client, bucket, profiles)
                 table.upsert([{**post, "id": pointer_id}], on_conflict="id")
                 count += 1
                 changed = True
@@ -184,7 +170,7 @@ def main():
         print(f"Restored {count} original posts in place", flush=True)
     else:
         previous = dict(state.get("checked_through", {}))
-        result = run_config(config, day, state={"checked_through": dict(previous)})
+        result = run_config(config, day, state={"checked_through": dict(previous), "feed_profiles": profiles})
         unavailable = result.state.get("unavailable", [])
         rows = sorted(result.rows, key=lambda x: (published(x["source_published_date"]), x["url"]))
         for row in rows:
@@ -199,7 +185,7 @@ def main():
                         and saved["text_original"] == (row["content"] or "")):
                     post = {**saved, "id": event_id}
                 else:
-                    post = archive_row(row, client, bucket)
+                    post = archive_row(row, client, bucket, profiles)
                 if not known or known[0]["content_hash"] != post["content_hash"]:
                     table.upsert([post], on_conflict="id")
                     count += int(not known)
@@ -220,6 +206,10 @@ def main():
         # unfinished captions even when the author's upstream timeline is unavailable.
         prepared, caption_errors = translate_recent_fitness(table, datetime.now(SHANGHAI))
         changed = changed or bool(prepared)
+        details = dict(result.state.get("feed_errors", {}))
+        details.update({key: "Media or database write failed" for key in errors})
+        details.update({author.removeprefix("fitness-"): "Caption processing failed" for author in caption_errors})
+        record_checks(client, roster, now.isoformat(), details, Counter(row["author_id"] for row in rows))
         errors.update(caption_errors)
         print(f"Published {count} new original posts. Unavailable timelines: {', '.join(unavailable) or 'none'}", flush=True)
     emit_changed(changed)

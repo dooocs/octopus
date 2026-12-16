@@ -26,8 +26,6 @@ def load_creators(filename):
 
 SUBSCRIPTIONS = load_creators("subscriptions.json")
 CREATORS = {**load_creators("creators.json"), **SUBSCRIPTIONS}
-# Persisted subscriptions can still refer to a retired profile before bootstrap runs.
-RETIRED_CREATORS = {"yuri-yasui"}
 SHANGHAI = ZoneInfo("Asia/Shanghai")
 EXCLUDE = re.compile(r"教程|讲解|怎么练|动作分解|跟练|纠正|教学|优惠|抽奖|购买|领券|下单|链接在|转发微博|sponsored|discount|promo code|how to|tutorial|link in bio|paid partnership|#ad\b", re.I)
 PROFILE_HEADERS = {"User-Agent": "AmazingIndex/1.0 (+https://www.amazingindex.com/about)", "Accept": "text/html"}
@@ -85,7 +83,14 @@ def failure_summary(exc):
 def page(url, *, rss=False):
     headers = {**PROFILE_HEADERS, "Accept": "application/rss+xml, application/xml, text/xml"} if rss else PROFILE_HEADERS
     for attempt in range(2):
-        with requests.get(url, headers=headers, timeout=(6, 18), stream=True) as response:
+        try:
+            response = requests.get(url, headers=headers, timeout=(6, 18), stream=True)
+        except requests.Timeout:
+            if attempt:
+                raise
+            sleep(3)
+            continue
+        with response:
             if response.status_code not in (429, 500, 502, 503, 504) or attempt:
                 response.raise_for_status()
                 mime = response.headers.get("Content-Type", "").split(";", 1)[0].strip().lower()
@@ -99,7 +104,7 @@ def page(url, *, rss=False):
                         raise ValueError("public page exceeds size limit")
                 if rss:
                     return etree.fromstring(bytes(data), parser=etree.XMLParser(resolve_entities=False, no_network=True))
-                return html.fromstring(bytes(data), parser=html.HTMLParser(encoding="utf-8"))
+                return html.fromstring(bytes(data), parser=html.HTMLParser(encoding="utf-8"), base_url=response.url)
             # A longer server-requested delay is deferred to a later scheduled collection.
             delay = retry_delay(response.headers.get("Retry-After"))
             if delay is None or delay > 25 or (response.status_code == 429 and not response.headers.get("Retry-After")):
@@ -130,8 +135,16 @@ def public_media_objects(doc, needle):
                 yield item
 
 
-def listing(person):
-    doc = page(person["profile"])
+def instagram_summary(doc, account):
+    matched = f"(@{account})" in "".join(doc.xpath('//meta[@property="og:title"]/@content')).lower()
+    links = len(doc.xpath('//a[contains(@href,"/p/")]'))
+    scripts = len(doc.xpath('//script[@type="application/json"]'))
+    return f"owner={matched}, links={links}, JSON scripts={scripts}"
+
+
+def listing(person, *, doc=None):
+    if doc is None:
+        doc = page(person["profile"])
     account = person["account"]
     if person["platform"] == "sina":
         links = doc.xpath('//a[@class="post-link"]')
@@ -158,7 +171,12 @@ def listing(person):
                 day = datetime.strptime(date_match[1], "%B %d, %Y").date().isoformat() if date_match else None
                 owned.setdefault(match[1], day)
     if not owned:
-        raise InstagramPageError("Instagram profile: no identifiable photo posts")
+        path = urlsplit(doc.base_url or "").path
+        if path.startswith("/accounts/login") or doc.xpath('//form[contains(@action,"/accounts/login")]'):
+            raise InstagramPageError("Instagram profile: login page")
+        if path.startswith(("/challenge/", "/checkpoint/")):
+            raise InstagramPageError("Instagram profile: verification required")
+        raise InstagramPageError("Instagram profile: no identifiable photo posts, " + instagram_summary(doc, account))
     yield from owned.items()
 
 
@@ -324,7 +342,23 @@ class FitnessPhotos(SourceAdapterBase):
         enrolled = published(start) if start else until - timedelta(days=1)
         joined = config.input.fetch.get("enrolled_at", {})
         cursors = ctx.state.get("checked_through", {})
-        people = [CREATORS[key] for key in config.input.source["creators"] if key not in RETIRED_CREATORS]
+        profiles = ctx.state.pop("feed_profiles", CREATORS)
+        people = [profiles[key] for key in config.input.source["creators"]]
+        errors = {}
+        # Instagram uses one queue. Respect an upstream rate limit across the remaining accounts.
+        throttled = False
+
+        def read(person, since):
+            nonlocal throttled
+            if person["platform"] == "instagram" and throttled:
+                raise InstagramPageError("Instagram deferred after platform HTTP 429")
+            try:
+                return collect_creator(person, since, until)
+            except requests.HTTPError as exc:
+                if person["platform"] == "instagram" and exc.response is not None and exc.response.status_code == 429:
+                    throttled = True
+                raise
+
         records = []
         failures = []
         with ThreadPoolExecutor(max_workers=3) as web, ThreadPoolExecutor(max_workers=1) as instagram:
@@ -337,16 +371,18 @@ class FitnessPhotos(SourceAdapterBase):
                     since = max(since, published(joined[key]) - timedelta(hours=person.get("initial_lookback_hours", 0)))
                 if cursors.get(key):
                     since = max(since, published(cursors[key]))
-                futures.append((person, pool.submit(collect_creator, person, since, until)))
+                futures.append((person, pool.submit(read, person, since)))
             for person, future in futures:
                 try:
                     records.extend(future.result())
                     cursors[person["key"]] = until.isoformat()
                 except Exception as exc:
                     failures.append(person["key"])
+                    errors[person["key"]] = failure_summary(exc)
                     print(f'::warning::{person["name"]}: could not read public posts ({failure_summary(exc)})', flush=True)
         ctx.state["checked_through"] = cursors
         ctx.state["unavailable"] = failures
+        ctx.state["feed_errors"] = errors
         return records
 
     def normalize(self, ctx, record, config):

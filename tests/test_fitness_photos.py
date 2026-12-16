@@ -13,7 +13,8 @@ from crawler.core.contracts import RunContext, ScraperConfig
 from crawler.sources.fitness_photos import (
     CREATORS, SUBSCRIPTIONS, FitnessPhotos, collect_creator, failure_summary, page, parse_instagram, parse_sina, published,
 )
-from scripts.collect_fitness import configuration, enroll_subscriptions, main, projection, raw_snapshot, store_photo
+from infra.feed_creators import configure_feed, fitness_profiles, record_checks
+from scripts.collect_fitness import configuration, main, projection, raw_snapshot, store_photo
 
 
 class FitnessPhotosTest(unittest.TestCase):
@@ -27,6 +28,25 @@ class FitnessPhotosTest(unittest.TestCase):
         self.assertEqual(post["caption"], "第一行  #标签\n\n第二行[笑]")
         self.assertEqual([p["url"] for p in post["photos"]], ["https://wx1.sinaimg.cn/middle/a.jpg", "https://wx2.sinaimg.cn/middle/b.jpg"])
         self.assertIsNone(parse_sina({"account": "another"}, "1", doc))
+
+    def test_public_profile_retries_one_timeout(self):
+        response = requests.Response()
+        response.status_code, response.url = 200, "https://www.sina.cn/media/123"
+        response.headers["Content-Type"] = "text/html"
+        response._content = b"<html><title>OK</title></html>"
+        response._content_consumed = True
+        with patch("crawler.sources.fitness_photos.sleep"), patch(
+                "crawler.sources.fitness_photos.requests.get", side_effect=[requests.ReadTimeout(), response]) as fetch:
+            self.assertEqual(page(response.url).xpath("string(//title)"), "OK")
+            self.assertEqual(fetch.call_count, 2)
+
+    def test_login_challenge_and_empty_profile_are_distinct(self):
+        for path, expected in [("accounts/login/", "login page"), ("challenge/1", "verification required"),
+                               ("athlete/", "owner=False, links=0, JSON scripts=0")]:
+            doc = html.fromstring("<html><body>stub</body></html>", base_url="https://www.instagram.com/" + path)
+            with patch("crawler.sources.fitness_photos.page", return_value=doc), self.assertRaises(ValueError) as caught:
+                collect_creator(CREATORS["na-rin"], published("2026-12-15"), published("2026-12-16"))
+            self.assertIn(expected, failure_summary(caught.exception))
 
     def test_instagram_reads_full_owner_caption_and_all_children(self):
         text = '  Good day!  🌞\n\n' + "x" * 400 + '\n#workout @author'
@@ -132,54 +152,56 @@ class FitnessPhotosTest(unittest.TestCase):
                 self.assertEqual(collect_creator(person, since, since + timedelta(hours=8)), [])
                 fetch.assert_not_called()
 
-    def test_enrollment_is_atomic_and_respects_later_admin_removals(self):
-        row = {**configuration("2026-12-01T00:00+08:00"), "id": "fitness", "updated_date": "revision"}
-        row["input"]["source"] = {"creators": ["chen-nuanyang"]}
-        previous = row["input"]["fetch"]["since"]
-        now = published("2026-12-10T10:03+08:00")
-        configs = MagicMock()
-        result = enroll_subscriptions(configs, row, now)
-        settings = result["input"]
-        self.assertEqual(settings["source"]["creators"], ["chen-nuanyang", *SUBSCRIPTIONS])
-        self.assertEqual(settings["fetch"], {"since": previous, "enrolled_at": dict.fromkeys(SUBSCRIPTIONS, now.isoformat())})
-        configs.update.assert_called_once_with({"id": "eq.fitness", "updated_date": "eq.revision"}, {"input": settings}, require_match=True)
-        settings["source"]["creators"].remove("tanshui-wu")
-        self.assertIs(enroll_subscriptions(configs, result, now + timedelta(days=1)), result)
-        self.assertEqual(configs.update.call_count, 1)
-
-    def test_new_instagram_subscriptions_enroll_once_with_one_day_of_history(self):
-        now = published("2026-12-16T17:00+08:00")
-        expected = {"na-rin": ("Na Rin", "rrin___175"), "yuri-nakajima": ("中嶋友里", "yuri1229")}
-        for key, (name, account) in expected.items():
-            person = SUBSCRIPTIONS[key]
-            self.assertEqual((person["name"], person["account"], person["platform"]), (name, account, "instagram"))
-            self.assertEqual(person["profile"], f"https://www.instagram.com/{account}/")
-            self.assertEqual(person["initial_lookback_hours"], 24)
-        row = {**configuration("2026-12-01T00:00+08:00"), "id": "fitness", "updated_date": "revision"}
-        row["input"]["source"] = {"creators": ["chen-nuanyang"]}
-        row["input"]["fetch"]["enrolled_at"] = dict.fromkeys(SUBSCRIPTIONS.keys() - expected.keys(), now.isoformat())
-        configs = MagicMock()
-        updated = enroll_subscriptions(configs, row, now)
-        self.assertCountEqual(updated["input"]["source"]["creators"], ["chen-nuanyang", *expected])
-        self.assertIs(enroll_subscriptions(configs, updated, now), updated)
-        configs.update.assert_called_once()
-
-    def test_retired_creator_is_skipped_then_removed_once_from_existing_subscriptions(self):
-        now = published("2026-12-10T10:03+08:00")
-        row = {**configuration(now.isoformat()), "id": "fitness", "updated_date": "revision"}
-        self.assertNotIn("yuri-yasui", row["input"]["source"]["creators"])
-        row["input"]["source"] = {"creators": ["chen-nuanyang", "yuri-yasui", "tomo-okabe"]}
-        row["input"]["fetch"]["enrolled_at"] = dict.fromkeys([*SUBSCRIPTIONS, "yuri-yasui"], now.isoformat())
+    def test_database_profile_works_without_a_repository_entry(self):
+        config = configuration("2026-12-01T00:00+08:00")
+        row = {"creator_key": "new-runner", "platform": "instagram", "account": "new_runner",
+               "profile_url": "https://www.instagram.com/new_runner/", "name": "Runner", "tag": "跑步",
+               "lookback_hours": 24, "enrolled_at": "2026-12-12T01:00:00+08:00"}
+        with patch("infra.feed_creators.SupabaseTable") as table:
+            table.return_value.select.return_value = [row]
+            roster = configure_feed(MagicMock(), config)
+            self.assertEqual(config["input"]["source"], {"creators": ["new-runner"]})
+        profiles = fitness_profiles(roster)
+        ctx = RunContext("2026-12-13", state={"feed_profiles": profiles})
         with patch("crawler.sources.fitness_photos.collect_creator", return_value=[]) as collect:
-            FitnessPhotos().discover(RunContext("2026-12-10"), ScraperConfig.from_mapping(row))
-            self.assertCountEqual([c.args[0]["key"] for c in collect.call_args_list], ["chen-nuanyang", "tomo-okabe"])
-        configs = MagicMock()
-        result = enroll_subscriptions(configs, row, now)
-        self.assertEqual(result["input"]["source"]["creators"], ["chen-nuanyang", "tomo-okabe"])
-        self.assertEqual(result["input"]["fetch"], row["input"]["fetch"])
-        self.assertIs(enroll_subscriptions(configs, result, now), result)
-        configs.update.assert_called_once_with({"id": "eq.fitness", "updated_date": "eq.revision"},
-                                               {"input": result["input"]}, require_match=True)
+            FitnessPhotos().discover(ctx, ScraperConfig.from_mapping(config))
+        self.assertEqual(collect.call_args.args[:2], (profiles["new-runner"], published("2026-12-11T01:00:00+08:00")))
+        self.assertNotIn("feed_profiles", ctx.state)
+        self.assertIn("new-runner", ctx.state["checked_through"])
+        with self.assertRaises(ValueError):
+            fitness_profiles([{**row, "profile_url": "https://example.org/new_runner/"}])
+        client = MagicMock()
+        client.rpc.return_value = 1
+        record_checks(client, roster, row["enrolled_at"], {}, {})
+        self.assertEqual(client.rpc.call_args.args[1]["p_checks"], [{"key": "new-runner", "error": None, "posts": 0}])
+
+    def test_x_feed_uses_enabled_roster_and_leaves_unrelated_channels_alone(self):
+        with patch("infra.feed_creators.SupabaseTable") as table:
+            table.return_value.select.return_value = [{"account": "runner"}]
+            self.assertIsNone(configure_feed(None, {"sub_source_type": "x_daily"}))
+            table.assert_not_called()
+            config = {"sub_source_type": "x_feed_accounts", "input": {"fetch": {"max_pages": 3}}}
+            configure_feed(None, config)
+            self.assertEqual(config["input"], {"fetch": {"max_pages": 3}, "source": {"watch_accounts": ["runner"]}})
+            self.assertEqual(table.return_value.select.call_args.args[0]["platform"], "eq.x")
+
+    def test_platform_throttling_does_not_advance_failed_accounts_or_block_other_sites(self):
+        config = configuration("2026-12-10T00:00+08:00")
+        config["input"]["source"] = {"creators": ["na-rin", "yuri-nakajima", "chen-nuanyang"]}
+        response = requests.Response()
+        response.status_code, response.url = 429, "https://www.instagram.com/rrin___175/"
+        def collect(person, start, end):
+            if person["platform"] == "instagram":
+                raise requests.HTTPError(response=response)
+            return []
+        ctx = RunContext("2026-12-13", state={"checked_through": {"na-rin": "2026-12-11"}})
+        with patch("crawler.sources.fitness_photos.collect_creator", side_effect=collect) as read:
+            FitnessPhotos().discover(ctx, ScraperConfig.from_mapping(config))
+        self.assertEqual(read.call_count, 2)
+        self.assertEqual(ctx.state["checked_through"]["na-rin"], "2026-12-11")
+        self.assertNotIn("yuri-nakajima", ctx.state["checked_through"])
+        self.assertIn("chen-nuanyang", ctx.state["checked_through"])
+        self.assertIn("deferred", ctx.state["feed_errors"]["yuri-nakajima"])
 
     def test_daily_window_respects_enrollment_and_individual_checkpoints(self):
         settings = configuration("2025-01-01T00:00+08:00")
@@ -198,10 +220,13 @@ class FitnessPhotosTest(unittest.TestCase):
     def test_bootstrap_does_not_create_cards_for_subscription_only_profiles(self):
         row = {**configuration("2026-12-01T00:00+08:00"), "id": "fitness", "updated_date": "revision"}
         row["input"]["source"] = {"creators": list(SUBSCRIPTIONS)}
+        creators = [{**r, "creator_key": r["key"], "profile_url": r["profile"], "lookback_hours": 24,
+                     "enrolled_at": "2026-12-10T00:00+08:00"} for r in SUBSCRIPTIONS.values()]
         configs, posts = MagicMock(), MagicMock()
         configs.select.return_value = [row]
         posts.select.return_value = []
         with patch("sys.argv", ["collect_fitness", "--bootstrap"]), patch("scripts.collect_fitness.SupabaseRestClient.from_env"), \
+                patch("infra.feed_creators.active_creators", return_value=creators), \
                 patch("scripts.collect_fitness.SupabaseTable", side_effect=[configs, posts]), \
                 patch("scripts.collect_fitness._get_bucket"), patch("scripts.collect_fitness.archive_row") as archive:
             main()

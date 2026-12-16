@@ -1,0 +1,35 @@
+name: Instagram public profile diagnostic
+
+on:
+  workflow_dispatch:
+    inputs:
+      account:
+        description: Instagram username without @
+        required: true
+        type: string
+  pull_request:
+    paths:
+      - 'scripts/probe_instagram.py'
+
+permissions:
+  contents: read
+
+jobs:
+  probe:
+    if: github.event_name == 'workflow_dispatch' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install requests lxml jsonschema
+      - name: Read profile HTML and report counts only
+        # Upstream availability is diagnostic, not a release gate.
+        continue-on-error: ${{ github.event_name == 'pull_request' }}
+        env:
+          ACCOUNT: ${{ inputs.account }}
+        run: python -m scripts.probe_instagram ${ACCOUNT:+"$ACCOUNT"}
