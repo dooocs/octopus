@@ -20,8 +20,14 @@ def _row(sub: str, enabled: bool, archived: bool = False) -> dict:
 class FakeClient:
     def __init__(self, rows: list[dict]) -> None:
         self.rows = rows
-        self.states: list[dict] = []
         self.runs: list[dict] = []
+        self.states: list[dict] = []
+        self.checks = []
+        self.creators = [{"platform": "x", "creator_key": "x-demo", "account": "Demo"}]
+
+    def rpc(self, name, payload):
+        self.checks.append((name, payload["p_checks"]))
+        return len(payload["p_checks"])
 
     def fetch_enabled_config_rows(self):
         return [r for r in self.rows if r["enabled"]]
@@ -72,6 +78,7 @@ class RuntimeTest(unittest.TestCase):
                 return len(rows)
 
         with patch.object(global_scrape.SupabaseRestClient, "from_env", return_value=client), \
+                patch("infra.feed_creators.active_creators", return_value=client.creators), \
                 patch.object(global_scrape, "run_config", side_effect=fake_run_config), \
                 patch.object(global_scrape, "SupabaseOutput", FakeSupabaseOutput):
             code = global_scrape.run_global_scrape(_args(**overrides))
@@ -112,11 +119,19 @@ class RuntimeTest(unittest.TestCase):
         self.assertEqual(self._run(client), (0, ["normal"]))
         self.assertEqual(client.runs[-1]["status"], "partial")
 
+    def test_no_enabled_accounts_does_not_fall_back_to_old_config(self):
+        client = FakeClient([_row("x_feed_accounts", True)])
+        client.creators = []
+        self.assertEqual(self._run(client, write_supabase=True), (0, []))
+        self.assertEqual((client.checks, client.states), ([], []))
+
     def test_state_only_advances_when_rows_reach_supabase(self) -> None:
         client = FakeClient([_row("x_feed_accounts", True)])
         self._run(client, only="x_feed_accounts")
+        self.assertEqual(client.checks, [])
         self.assertEqual(client.states, [], "a JSONL-only run must not move the cursor")
         self._run(client, only="x_feed_accounts", write_supabase=True)
+        self.assertEqual(client.checks, [("octp_record_feed_checks", [{"key": "x-demo", "error": None, "posts": 0}])])
         self.assertEqual(client.states[0]["state"], {"feed_cursor": "c"})
 
 

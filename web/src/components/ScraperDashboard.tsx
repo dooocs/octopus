@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from 'react'
 import {
   AlertCircle,
   CheckCircle2,
@@ -17,6 +17,7 @@ import {
   Plus,
   RefreshCw,
   Search,
+  Users,
   XCircle
 } from 'lucide-react'
 import type { AuthUser, ItemTypeRow, PipelineRow, ScraperChannel, ScraperConfigDraft, ScraperConfigRow } from '../types'
@@ -34,6 +35,9 @@ import PipelinesPanel from './PipelinesPanel'
 import RawItemsSnapshotPanel from './RawItemsSnapshotPanel'
 import ScraperLogsPanel from './ScraperLogsPanel'
 import ToggleSwitch from './ToggleSwitch'
+import '../styles/creators.css'
+
+const FeedCreatorsPanel = lazy(() => import('./FeedCreatorsPanel'))
 
 type ScraperDashboardProps = {
   authUser: AuthUser
@@ -44,7 +48,7 @@ type ModalState =
   | { mode: 'create'; channel: ScraperChannel; row?: never }
   | { mode: 'edit'; channel: ScraperChannel; row: ScraperConfigRow }
 
-type ActiveView = 'configs' | 'effective' | 'logs' | 'snapshots' | 'pipelines'
+type ActiveView = 'creators' | 'configs' | 'effective' | 'logs' | 'snapshots' | 'pipelines'
 
 function formatTime(value?: string | null) {
   if (!value) return '-'
@@ -212,6 +216,7 @@ export default function ScraperDashboard({ authUser, onLogout }: ScraperDashboar
   )
 
   const topbarCopy = useMemo(() => {
+    if (activeView === 'creators') return { eyebrow: 'Feed', title: '动态博主' }
     if (activeView === 'snapshots') return { eyebrow: 'Observations', title: '采集记录' }
     if (activeView === 'pipelines') return { eyebrow: 'Processing Pipelines', title: '加工流程' }
     if (activeView === 'logs') return { eyebrow: 'Scraper Logs', title: '运行日志' }
@@ -283,7 +288,7 @@ export default function ScraperDashboard({ authUser, onLogout }: ScraperDashboar
   }
 
   return (
-    <main className="app-shell">
+    <main className="app-shell" data-view={activeView}>
       <aside className="sidebar" aria-label="抓取器">
         <div className="sidebar-head">
           <div className="brand-lockup">
@@ -309,6 +314,14 @@ export default function ScraperDashboard({ authUser, onLogout }: ScraperDashboar
             <CheckCircle2 size={16} aria-hidden="true" />
             <span>当前生效的抓取配置</span>
             <em>{stats.enabled}</em>
+          </button>
+          <button
+            type="button"
+            className={`sidebar-nav-item ${activeView === 'creators' ? 'active' : ''}`}
+            onClick={() => setActiveView('creators')}
+          >
+            <Users size={16} aria-hidden="true" />
+            <span>动态博主</span>
           </button>
           <button
             type="button"
@@ -441,7 +454,11 @@ export default function ScraperDashboard({ authUser, onLogout }: ScraperDashboar
         ) : null}
 
         <div className="content-grid">
-          {activeView === 'configs' ? (
+          {activeView === 'creators' ? (
+            <Suspense fallback={<p>读取动态博主…</p>}>
+              <FeedCreatorsPanel />
+            </Suspense>
+          ) : activeView === 'configs' ? (
             <section className="channel-detail" aria-labelledby="channel-title">
               <div className="section-head">
                 <div>

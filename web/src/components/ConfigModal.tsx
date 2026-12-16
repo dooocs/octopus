@@ -252,6 +252,9 @@ export default function ConfigModal({
 
         <label className="field json-field">
           <span>Input JSON</span>
+          {['fitness_photo_creators', 'x_feed_accounts'].includes(subSourceType) && (
+            <small>账号列表和加入时间由「动态博主」管理，运行时会覆盖这里的旧名单。</small>
+          )}
           <textarea
             spellCheck={false}
             value={jsonText}

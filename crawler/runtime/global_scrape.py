@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import argparse
+from collections import Counter
 import os
 import time
 from datetime import date, datetime, timezone
@@ -16,6 +17,7 @@ except ImportError:  # pragma: no cover
 from crawler.core.registry import list_types
 from crawler.core.runner import run_config
 from crawler.outputs import JsonlOutput, SupabaseOutput
+from infra.feed_creators import configure_feed, fitness_profiles, record_checks
 from infra.supabase import (
     SupabaseRestClient,
     runtime_config_from_row,
@@ -141,7 +143,13 @@ def run_global_scrape(args: argparse.Namespace) -> int:
             print(f"running scraper: {config.get('name') or config['sub_source_type']} [{config['scraper']}]")
             started = time.monotonic()
             task_id = None
+            roster = None
+            checked_at = _utc_now_iso()
             try:
+                roster = configure_feed(client, config)
+                if roster == []:
+                    print("No enabled feed accounts, keeping the previous cursor.")
+                    continue
                 task_id = client.create_scrape_task(
                     {
                         "run_id": run_id,
@@ -157,6 +165,8 @@ def run_global_scrape(args: argparse.Namespace) -> int:
                 if config["scraper"] == "deals":
                     config = runtime_config_from_row(config)
                 state = client.fetch_scraper_state(str(config.get("id"))) if config.get("id") else {}
+                if roster and config["scraper"] == "fitness_photos":
+                    state["feed_profiles"] = fitness_profiles(roster)
                 result = run_config(
                     config,
                     args.date,
@@ -201,6 +211,12 @@ def run_global_scrape(args: argparse.Namespace) -> int:
                         }
                     )
 
+                if roster and args.write_supabase:
+                    authors = Counter((row.get("author_id") or "").lower() for row in result.rows)
+                    counts = authors
+                    if config["scraper"] == "twitter_feed":
+                        counts = {r["creator_key"]: authors[r["account"].lower()] for r in roster}
+                    record_checks(client, roster, checked_at, (result.state or {}).get("feed_errors", {}), counts)
                 _update_task_safe(
                     client,
                     task_id,
@@ -220,6 +236,10 @@ def run_global_scrape(args: argparse.Namespace) -> int:
             except Exception as exc:
                 duration_ms = int((time.monotonic() - started) * 1000)
                 failed += 1
+                if roster and args.write_supabase:
+                    record_checks(client, roster, checked_at, {
+                        r["creator_key"]: f"Batch failed ({type(exc).__name__})" for r in roster
+                    }, {})
                 error = {"type": exc.__class__.__name__, "message": str(exc)}
                 if config["scraper"] == "deals":
                     from crawler.sources.deals import failure
