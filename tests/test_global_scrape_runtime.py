@@ -169,6 +169,18 @@ class RuntimeTest(unittest.TestCase):
         self.assertEqual(client.checks, [("octp_record_feed_checks", [{"key": "x-demo", "error": None, "posts": 0}])])
         self.assertEqual(client.states[0]["state"], {"feed_cursor": "c"})
 
+    def test_noop_feed_run_preserves_cursor_and_creator_checks(self) -> None:
+        client = FakeClient([_row("x_feed_accounts", True)])
+        with patch.object(global_scrape.SupabaseRestClient, "from_env", return_value=client), \
+                patch("infra.feed_creators.active_creators", return_value=client.creators), \
+                patch.object(global_scrape, "run_config", return_value=ScrapeTaskResult(
+                    rows=[], items_discovered=0, items_filtered=0, items_enriched=0, state={"feed_cursor": "c", "_noop": True}
+                )), patch.object(global_scrape, "SupabaseOutput"):
+            code = global_scrape.run_global_scrape(_args(only="x_feed_accounts", write_supabase=True))
+        self.assertEqual(code, 0)
+        self.assertEqual(client.states, [])
+        self.assertEqual(client.checks, [])
+
 
 if __name__ == "__main__":
     unittest.main()

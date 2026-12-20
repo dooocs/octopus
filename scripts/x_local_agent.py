@@ -27,6 +27,8 @@ EGO = Path.home() / ".local/bin/ego-browser"
 SCRIPT = Path(__file__).with_name("x_latest.mjs")
 SPACE = "Octopus X local"
 BATCH_PAUSE_SECONDS = 2.5
+DAILY_PAUSE_SECONDS = 4.0
+PHASE_PAUSE_SECONDS = 15.0
 ENDPOINT = "https://spb-bp1i9c0v2h0d8a82.supabase.opentrust.net/rest/v1/rpc/octp_x_device"
 
 
@@ -203,24 +205,22 @@ def flush(db, device, now):
         db.commit()
 
 
-def run(db, device, now, schedule, limit, dry_run=False):
-    db.execute("create table if not exists pending(id text primary key,payload text,expires real)")
-    if not dry_run:
-        flush(db, device, now)
-    plan = make_plan(rpc(device), now, schedule, limit)
-    print(now.isoformat(), schedule, "planned", len(plan), flush=True)
+def run_phase(db, device, now, phase, limit, dry_run=False):
+    plan = make_plan(rpc(device), now, phase, limit)
+    print(now.isoformat(), phase, "planned", len(plan), flush=True)
     if dry_run or not plan:
         return
-    minutes = {"feed": 14, "daily": 28, "instagram": 10, "all": 45}[schedule]
+    minutes = {"feed": 14, "daily": 35, "instagram": 10, "all": 55}[phase]
     deadline = now + timedelta(minutes=minutes)
+    pause_seconds = DAILY_PAUSE_SECONDS if phase == "daily" else BATCH_PAUSE_SECONDS
     used_browser = False
     try:
         for window, queries in plan:
             if datetime.now(timezone.utc) >= deadline:
                 break
             if window["kind"] != "instagram":
-                if used_browser and BATCH_PAUSE_SECONDS > 0:
-                    time.sleep(BATCH_PAUSE_SECONDS)
+                if used_browser and pause_seconds > 0:
+                    time.sleep(pause_seconds)
                 used_browser = True
             try:
                 result = collect(window, queries)
@@ -253,20 +253,33 @@ def run(db, device, now, schedule, limit, dry_run=False):
             browser(f'const t=await useTaskSpace({json.dumps(SPACE)}); await t.finish({{keep:[]}})')
 
 
+def run(db, device, now, schedule, limit, dry_run=False):
+    db.execute("create table if not exists pending(id text primary key,payload text,expires real)")
+    if not dry_run:
+        flush(db, device, now)
+    if schedule == "morning":
+        phases = ("instagram", "feed", "daily")
+        for idx, phase in enumerate(phases):
+            if idx == 2 and not dry_run and PHASE_PAUSE_SECONDS > 0:
+                time.sleep(PHASE_PAUSE_SECONDS)
+            phase_now = now if dry_run else datetime.now(timezone.utc)
+            run_phase(db, device, phase_now, phase, limit, dry_run=dry_run)
+        return
+    run_phase(db, device, now, schedule, limit, dry_run=dry_run)
+
+
 def schedule_at(now):
     local = now.astimezone(CHINA)
-    if local.hour == 0 and 10 <= local.minute < 25:
-        return "daily"
-    if local.hour == 8 and 0 <= local.minute < 15:
-        return "instagram"
-    if (local.hour == 0 or local.hour >= 5) and 45 <= local.minute < 58:
+    if local.hour == 5 and local.minute < 30:
+        return "morning"
+    if local.hour in (12, 21) and local.minute < 30:
         return "feed"
     return None
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--schedule", choices=("feed", "daily", "instagram", "all"))
+    parser.add_argument("--schedule", choices=("morning", "feed", "daily", "instagram", "all"))
     parser.add_argument("--dry-run", action="store_true", help="Check plan access only; no reads or writes")
     parser.add_argument("--limit", type=int, default=60, choices=range(1, 101), metavar="1..100")
     args = parser.parse_args()

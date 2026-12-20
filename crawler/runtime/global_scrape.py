@@ -203,10 +203,13 @@ def run_global_scrape(args: argparse.Namespace) -> int:
                 total_items += len(result.rows)
                 total_written += written
 
+                noop = bool(isinstance(result.state, dict) and result.state.pop("_noop", False))
                 feed_errors = (result.state or {}).pop("feed_errors", {}) if isinstance(result.state, dict) else {}
                 # State (e.g. the feed cursor) only advances when the rows reached
-                # the durable sink; a JSONL-only test run must not skip ahead.
-                if config.get("id") and not args.write_supabase:
+                # the durable sink; a JSONL-only test run or off-schedule no-op must not skip ahead.
+                if noop:
+                    print(f"  no newer local window for {config['name']}; keeping previous cursor and status")
+                elif config.get("id") and not args.write_supabase:
                     print(f"  state not saved for {config['name']}: run without --write-supabase")
                 elif config.get("id"):
                     client.upsert_scraper_state(
@@ -218,7 +221,7 @@ def run_global_scrape(args: argparse.Namespace) -> int:
                         }
                     )
 
-                if roster and args.write_supabase:
+                if roster and args.write_supabase and not noop:
                     authors = Counter((row.get("author_id") or "").lower() for row in result.rows)
                     counts = authors
                     errors_by_key = feed_errors

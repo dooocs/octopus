@@ -78,9 +78,10 @@ class TwitterAdapter(SourceAdapterBase):
             )
 
         seen: set[str] = set()
+        effective_cutoff = local.until - timedelta(days=max_age)
         records: list[SourceRecord] = []
         for raw, via in local.tweets.values():
-            record = self._to_record(self._from_local_payload(raw), cutoff, seen, discover_via=via)
+            record = self._to_record(self._from_local_payload(raw), effective_cutoff, seen, discover_via=via)
             if record:
                 records.append(record)
         return records

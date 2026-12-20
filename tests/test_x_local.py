@@ -72,10 +72,27 @@ class LocalXTest(unittest.TestCase):
         self.assertNotIn("twimg.com", repr(item))
 
     def test_missing_stale_wrong_or_untrusted_data_is_not_a_hit(self):
-        for window in [batch(config_id="wrong"), batch(end_at=CURSOR.isoformat()),
+        # With an already-consumed window and a fresh cursor (<11h), x_feed_accounts does a clean no-op.
+        noop = self.collect(batch(end_at=CURSOR.isoformat()))
+        self.assertEqual(noop.rows, [])
+        self.assertTrue(noop.state.get("_noop"))
+        self.assertEqual(noop.state["feed_cursor"], CURSOR.isoformat())
+
+        # With an empty local window list and a stale cursor (>11h), it fails loudly.
+        stale_cursor = (NOW - timedelta(hours=12)).isoformat()
+        with self.assertRaisesRegex(RuntimeError, "No fresh local X windows"):
+            run_config(config(False), DAY, state={"feed_cursor": stale_cursor}, local_windows=())
+
+        # A stale window (>90 min old) must not be accepted even when newer than the cursor.
+        stale_cursor = (NOW - timedelta(hours=12)).isoformat()
+        with self.assertRaisesRegex(RuntimeError, "No fresh local X windows"):
+            run_config(config(False), DAY, state={"feed_cursor": stale_cursor},
+                       local_windows=(batch(end_at=(NOW - timedelta(minutes=95)).isoformat()),))
+
+        for window in [batch(config_id="wrong"),
                        batch(start_at=CURSOR.isoformat()), batch(end_at=(NOW + timedelta(minutes=5)).isoformat()),
                        batch(kind="keyword"), batch(items=[{}]),
-                       batch(targets=["unknown"]), batch(end_at=(NOW - timedelta(minutes=65)).isoformat())]:
+                       batch(targets=["unknown"])]:
             with self.subTest(window=window), self.assertRaisesRegex(RuntimeError, "No fresh local X windows"):
                 self.collect(window)
         for changes in [{"truncated": True}, {"avatar": "https://example.com/bad"},
@@ -85,6 +102,20 @@ class LocalXTest(unittest.TestCase):
             w["items"][0].update(changes)
             with self.assertRaisesRegex(RuntimeError, "No fresh local X windows"):
                 self.collect(w)
+
+    def test_daily_window_from_previous_morning_survives_cross_midnight_consumption(self):
+        morning_end = NOW - timedelta(hours=19, minutes=20)
+        tweet_time = morning_end - timedelta(hours=40)
+        window = batch(
+            "account",
+            start_at=(morning_end - timedelta(days=2)).isoformat(),
+            end_at=morning_end.isoformat(),
+            items=[{"id": "555", "handle": "Sam", "text": "morning capture", "kind": "original",
+                    "truncated": False, "at": tweet_time.isoformat(), "like": 200}],
+        )
+        result = run_config(config(True), DAY, state={}, local_windows=(window,))
+        self.assertEqual(len(result.rows), 1)
+        self.assertEqual(result.rows[0]["extra"]["tweet_id"], "555")
 
     def test_all_daily_queries_covered_and_deduplicated(self):
         result = self.collect(batch("account"), batch("keyword", ["robot"]), daily=True)

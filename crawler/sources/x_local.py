@@ -124,6 +124,7 @@ class Coverage:
     tweets: dict[str, tuple[dict, str]] = field(default_factory=dict)
     accounts: set[str] = field(default_factory=set)
     keywords: set[str] = field(default_factory=set)
+    rejected: int = 0
 
 
 def select_windows(ctx: RunContext, config: ScraperConfig, since: datetime, now: datetime) -> Coverage:
@@ -133,18 +134,29 @@ def select_windows(ctx: RunContext, config: ScraperConfig, since: datetime, now:
     keywords = set(config.input.source.get("tracked_keywords", []))
     feed = config.scraper == "twitter_feed"
     hourly = config.sub_source_type == "x_feed_accounts"
-    age = timedelta(minutes=55 if hourly else 120)
+    age = timedelta(minutes=90) if hourly else timedelta(hours=24)
+    cursor = stamp(ctx.state["feed_cursor"]) if feed and ctx.state.get("feed_cursor") else None
+    max_lookback_hours = int(config.input.fetch.get("max_lookback_hours") or 24)
+    overlap_minutes = int(config.input.fetch.get("overlap_minutes") or 5)
+    max_age_days = int(config.input.fetch.get("max_age_days") or 2)
     for window in ctx.local_windows:  # RPC returns newest first
         try:
             kind = window["kind"]
             end, start = stamp(window["end_at"]), stamp(window["start_at"])
-            if not (now - age <= end <= now + timedelta(seconds=60) and start <= since < end):
+            if not (now - age <= end <= now + timedelta(seconds=60)):
                 continue
             if (result.accounts or result.keywords) and result.until != end:
                 continue
-            if not hourly and end.astimezone(CHINA).date().isoformat() != ctx.snapshot_date:
+            if feed and cursor and end <= cursor:
                 continue
-            if feed and ctx.state.get("feed_cursor") and end <= stamp(ctx.state["feed_cursor"]):
+            if hourly:
+                window_since = since
+            elif feed:
+                earliest = end - timedelta(hours=max_lookback_hours)
+                window_since = earliest if cursor is None else max(earliest, cursor - timedelta(minutes=overlap_minutes))
+            else:
+                window_since = end - timedelta(days=max_age_days)
+            if not (start <= window_since < end):
                 continue
             if window["config_id"] != config.id or kind not in (("feed",) if feed else ("keyword", "account")):
                 continue
@@ -161,6 +173,7 @@ def select_windows(ctx: RunContext, config: ScraperConfig, since: datetime, now:
                     continue
             rows = [as_tweet(i, allowed, start, end) for i in window["items"]]
         except (KeyError, TypeError, AttributeError, ValueError, OverflowError):
+            result.rejected += 1
             print("::warning::Rejected invalid local X window")
             continue
         result.until = end
@@ -169,7 +182,7 @@ def select_windows(ctx: RunContext, config: ScraperConfig, since: datetime, now:
         else:
             result.accounts.update(allowed)
         for row in rows:
-            if stamp(row["createdAt"]) >= since:
+            if stamp(row["createdAt"]) >= window_since:
                 result.tweets.setdefault(row["id"], (row, kind))
     print(f"X local: accounts={len(result.accounts)}/{len(account_set)} "
           f"keywords={len(result.keywords)}/{len(keywords)} tweets={len(result.tweets)} "

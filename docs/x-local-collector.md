@@ -30,9 +30,12 @@ python3 -m scripts.x_local_agent --schedule daily --limit 60
 
 ## 调度时间（北京时间）
 
-- **X 动态**：`05:45` 至次日 `00:45` 每小时 45 分（领先 `feed_collect.yml` 整点运行 15 分钟）。
-- **X 日报**：`00:10`（领先 `daily_sources.yml` `00:40` 运行 30 分钟）。
-- **Instagram 运动日常**：`08:00`（领先 `fitness_photos.yml` `08:17` 运行 17 分钟）。
+- **05:00（`morning`）**：Mac 依次执行 Instagram 运动日常 → X 动态（83 博主）→ X 日报（关键词与单账号）。
+- **12:00 / 21:00（`feed`）**：Mac 执行 X 动态（每天合计 3 次：05:00、12:00、21:00）。
+- **GitHub Actions 消费**：
+  - `fitness_photos.yml`：05:20 消费 05:00 的 Instagram 窗口（窗口有效期 12 小时）。
+  - `feed_collect.yml`：05:30、12:30、21:30 消费本机 X 动态窗口并翻译发布（空档期游标 11 小时内无新窗口时静默跳过）。
+  - `daily_sources.yml`：00:40 消费最近 24 小时内的 X 日报窗口。
 
 ## 离线检查
 

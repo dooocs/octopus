@@ -23,9 +23,11 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 def definition(python, limit):
-    intervals = [{"Hour": h, "Minute": 45} for h in (0, *range(5, 24))]
-    intervals.append({"Hour": 0, "Minute": 10})
-    intervals.append({"Hour": 8, "Minute": 0})
+    intervals = [
+        {"Hour": 5, "Minute": 0},
+        {"Hour": 12, "Minute": 0},
+        {"Hour": 21, "Minute": 0},
+    ]
     return {"Label": LABEL, "StartCalendarInterval": intervals,
             "ProgramArguments": [python, "-E", "-s", "-u", "-m", "scripts.x_local_agent", "--limit", str(limit)],
             "WorkingDirectory": str(HOME / "app"),

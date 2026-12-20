@@ -187,6 +187,33 @@ class TwitterFeedAdapter(SourceAdapterBase):
 
         local = select_windows(ctx, config, since, until)
         if not local.accounts:
+            cursor = _parse_cursor(ctx.state.get(CURSOR_KEY))
+            if (
+                config.sub_source_type == "x_feed_accounts"
+                and not local.rejected
+                and not ctx.local_windows
+                and cursor is not None
+                and (until - cursor) <= timedelta(hours=11)
+            ):
+                print(f"  twitter_feed: no newer local X window yet (cursor {cursor.isoformat()}); skipping until next Mac run")
+                ctx.state["_noop"] = True
+                return []
+            if (
+                config.sub_source_type == "x_feed_accounts"
+                and not local.rejected
+                and cursor is not None
+                and (until - cursor) <= timedelta(hours=11)
+                and all(
+                    w.get("config_id") == config.id
+                    and w.get("kind") == "feed"
+                    and _parse_cursor(w.get("end_at")) is not None
+                    and _parse_cursor(w.get("end_at")) <= cursor
+                    for w in ctx.local_windows
+                )
+            ):
+                print(f"  twitter_feed: latest local X window already consumed (cursor {cursor.isoformat()}); skipping")
+                ctx.state["_noop"] = True
+                return []
             raise RuntimeError(
                 f"No fresh local X windows for {config.sub_source_type} (0/{len(accounts)} accounts covered)"
             )

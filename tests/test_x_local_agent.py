@@ -12,23 +12,31 @@ from scripts.install_x_local import definition
 
 class AgentTest(unittest.TestCase):
     def setUp(self):
-        self.now = datetime(2026, 12, 16, 21, 45, tzinfo=timezone.utc)
+        # 2026-12-17 05:00 Asia/Shanghai == 2026-12-16 21:00 UTC
+        self.now = datetime(2026, 12, 16, 21, 0, tzinfo=timezone.utc)
         self.cfg = {"config_id": "x", "version": "1", "slug": "x_feed_accounts",
                     "accounts": ["Al", "Bob"], "keywords": [], "options": {}, "filters": {},
                     "scraper": "twitter_feed", "cursor_at": (self.now - timedelta(hours=5)).isoformat()}
 
-    def test_night_gap_and_schedule(self):
-        self.assertEqual(agent.schedule_at(self.now), "feed")
-        self.assertEqual(agent.schedule_at(self.now.replace(hour=16, minute=10)), "daily")
-        self.assertEqual(agent.schedule_at(self.now.replace(hour=0, minute=0)), "instagram")
-        self.assertIsNone(agent.schedule_at(self.now.replace(hour=18)))
-        self.assertIsNone(agent.schedule_at(self.now.replace(minute=21)))
+    def test_three_daily_slots_and_morning_bundle(self):
+        self.assertEqual(agent.schedule_at(self.now), "morning")
+        self.assertEqual(agent.schedule_at(self.now.replace(hour=4, minute=0)), "feed")   # 12:00 CST
+        self.assertEqual(agent.schedule_at(self.now.replace(hour=13, minute=5)), "feed")  # 21:05 CST
+        self.assertIsNone(agent.schedule_at(self.now.replace(hour=16, minute=10)))        # 00:10 CST
+        self.assertIsNone(agent.schedule_at(self.now.replace(hour=0, minute=0)))          # 08:00 CST
         intervals = definition("python3", 60)["StartCalendarInterval"]
-        self.assertEqual(len(intervals), 22)
+        self.assertEqual(intervals, [{"Hour": 5, "Minute": 0}, {"Hour": 12, "Minute": 0}, {"Hour": 21, "Minute": 0}])
         (window, queries), = agent.make_plan([self.cfg], self.now, "feed", 60)
         self.assertLess(agent.stamp(window["start_at"]), self.now - timedelta(hours=5, minutes=5))
         self.assertIn("from:Al to:Al", queries[1])
         self.assertEqual(agent.stamp(window["end_at"]), self.now)
+
+        db = sqlite3.connect(":memory:")
+        self.addCleanup(db.close)
+        seen_phases = []
+        with patch.object(agent, "run_phase", side_effect=lambda *args, **kwargs: seen_phases.append(args[3])):
+            agent.run(db, {}, self.now, "morning", 60, dry_run=True)
+        self.assertEqual(seen_phases, ["instagram", "feed", "daily"])
 
     def test_instagram_plan_and_collection(self):
         ig_cfg = {
