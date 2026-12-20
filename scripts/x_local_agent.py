@@ -15,6 +15,7 @@ from pathlib import Path
 import sqlite3
 import subprocess
 import sys
+import time
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
@@ -25,6 +26,7 @@ HOME = Path.home() / "Library/Application Support/OctopusX"
 EGO = Path.home() / ".local/bin/ego-browser"
 SCRIPT = Path(__file__).with_name("x_latest.mjs")
 SPACE = "Octopus X local"
+BATCH_PAUSE_SECONDS = 2.5
 ENDPOINT = "https://spb-bp1i9c0v2h0d8a82.supabase.opentrust.net/rest/v1/rpc/octp_x_device"
 
 
@@ -217,6 +219,8 @@ def run(db, device, now, schedule, limit, dry_run=False):
             if datetime.now(timezone.utc) >= deadline:
                 break
             if window["kind"] != "instagram":
+                if used_browser and BATCH_PAUSE_SECONDS > 0:
+                    time.sleep(BATCH_PAUSE_SECONDS)
                 used_browser = True
             try:
                 result = collect(window, queries)

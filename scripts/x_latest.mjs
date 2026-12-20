@@ -18,16 +18,36 @@ async function guard() {
     if (location.hostname !== "x.com") return "unexpected host";
     if (location.pathname.startsWith("/i/flow/") || location.pathname.startsWith("/account/"))
       return "manual check";
+    const text = document.body?.innerText || "";
     const dialogs = [...document.querySelectorAll('[role=dialog]')];
     const blockingDialog = dialogs.some(d => !/You.?re in control[\s\S]*Ads on X/i.test(d.innerText || ""));
     if (blockingDialog ||
-        /rate limit exceeded|you are rate limited|verify you are human|unusual activity|超出频率|已达上限|请验证|验证你的身份|登录到 X/i.test(document.body.innerText))
+        /rate limit exceeded|you are rate limited|verify you are human|unusual activity|超出频率|已达上限|请验证|验证你的身份|登录到 X/i.test(text))
       return "manual check";
-    if (!document.querySelector('a[href="/home"]')) return "signed out";
-    if (/something went wrong|try reloading|出错了|请重新加载/i.test(document.body.innerText)) return "page failure";
+    if (/something went wrong|try reloading|出错了|请重新加载/i.test(text)) return "page failure";
+    if (!document.querySelector('a[href="/home"]')) {
+      const loginUi = !!document.querySelector('a[href="/login"], a[href="/i/flow/login"], [data-testid="loginButton"], [data-testid="login"]') ||
+        /sign in to x|log in to x|don.?t miss what.?s happening/i.test(text);
+      return loginUi ? "signed out" : "page failure";
+    }
     return "";
   });
   if (fault) stop(fault);
+}
+
+async function openAndGuard(url, waitFn, waitArg, timeout) {
+  for (let attempt = 0; attempt < 2; attempt++) {
+    deadline();
+    await page.goto(url);
+    await page.waitForFunction(waitFn, waitArg, {timeout}).catch(() => {});
+    try {
+      await guard();
+      return;
+    } catch (err) {
+      if (err.message !== "page failure" || attempt === 1) throw err;
+      await new Promise(resolve => setTimeout(resolve, 1500));
+    }
+  }
 }
 
 async function read(id) {
@@ -87,11 +107,13 @@ async function read(id) {
 async function search(query) {
   deadline();
   const url = "https://x.com/search?q=" + encodeURIComponent(query) + "&src=typed_query&f=live";
-  await page.goto(url);
-  await page.waitForFunction(() => !!document.querySelector("article time, [role=dialog]") ||
-    /No results for|未找到.*结果|rate limit|something went wrong/i.test(document.body.innerText),
-    undefined, {timeout: 12000}).catch(() => {});
-  await guard();
+  await openAndGuard(
+    url,
+    () => !!document.querySelector("article time, [role=dialog]") ||
+      /No results for|未找到.*结果|rate limit|something went wrong/i.test(document.body.innerText),
+    undefined,
+    12000
+  );
   const current = await page.evaluate(() => ({
     latest: [...document.querySelectorAll('[role=tab][aria-selected=true]')].some(tab =>
       /^(Latest|最新)$/.test(tab.innerText.trim())),
@@ -137,10 +159,13 @@ async function search(query) {
 async function detail(row, thread) {
   deadline();
   if (!/^\w{1,15}$/.test(row.handle) || !/^\d+$/.test(row.id)) stop("invalid permalink");
-  await page.goto("https://x.com/" + row.handle + "/status/" + row.id);
-  await page.waitForFunction(id => [...document.querySelectorAll("article a time")]
-    .some(t=>t.closest("a").pathname.split("/")[3]===id),row.id,{timeout:10000}).catch(()=>{});
-  await guard();
+  await openAndGuard(
+    "https://x.com/" + row.handle + "/status/" + row.id,
+    id => [...document.querySelectorAll("article a time")]
+      .some(t => t.closest("a").pathname.split("/")[3] === id),
+    row.id,
+    10000
+  );
   const full = (await read(row.id)).find(r=>r.id === row.id);
   if (!full || full.handle !== row.handle || full.truncated || full.at !== row.at) stop("incomplete detail");
   if (thread) {
