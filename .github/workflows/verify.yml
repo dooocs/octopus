@@ -147,4 +147,5 @@ jobs:
           psql -v ON_ERROR_STOP=1 -f supabase/migrations/20261206133051_preserve_collected_history_on_refresh.sql
           psql -v ON_ERROR_STOP=1 -f tests/sql/feed_creators.sql
           psql -v ON_ERROR_STOP=1 -f supabase/migrations/20261216181704_x_local_windows.sql
+          psql -v ON_ERROR_STOP=1 -f supabase/migrations/20261220050000_local_instagram_windows.sql
           psql -v ON_ERROR_STOP=1 -f tests/sql/x_local.sql

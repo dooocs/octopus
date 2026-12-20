@@ -182,7 +182,15 @@ def main():
         print(f"Restored {count} original posts in place", flush=True)
     else:
         previous = dict(state.get("checked_through", {}))
-        result = run_config(config, day, state={"checked_through": dict(previous), "feed_profiles": profiles})
+        local_windows = ()
+        if os.getenv("OCTP_X_LOCAL", "1") != "0" and config.get("id"):
+            local_windows = client.read_x_windows(config["id"])
+        result = run_config(
+            config,
+            day,
+            state={"checked_through": dict(previous), "feed_profiles": profiles},
+            local_windows=local_windows,
+        )
         unavailable = result.state.get("unavailable", [])
         rows = sorted(result.rows, key=lambda x: (published(x["source_published_date"]), x["url"]))
         for row in rows:

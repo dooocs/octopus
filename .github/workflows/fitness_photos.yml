@@ -5,6 +5,7 @@ on:
     branches: [main]
     paths:
       - 'crawler/sources/fitness_photos.py'
+      - 'crawler/sources/instagram_local.py'
       - 'crawler/sources/fitness_assets/**'
       - 'scripts/collect_fitness.py'
       - 'processing/feed_translation.py'

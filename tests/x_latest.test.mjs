@@ -6,7 +6,7 @@ import vm from "node:vm";
 
 const source = readFileSync(new URL("../scripts/x_latest.mjs", import.meta.url),"utf8");
 const start="2026-12-16T17:00:00Z", end="2026-12-16T18:00:00Z";
-const item={id:"123",handle:"Sam",kind:"original",text:"plain",at:"2026-12-16T17:55:00Z",countsKnown:true};
+const item={id:"123",handle:"Sam",kind:"original",text:"plain",photos:[],videos:[],at:"2026-12-16T17:55:00Z",countsKnown:true};
 const boundary={...item,id:"1",at:"2026-12-16T16:00:00Z"};
 async function run(rows, {error="", latest=true, detail=rows, empty=false}={}) {
   let report, handoff=false, inPost=false;
@@ -44,10 +44,13 @@ test("no cursor advancement for blank, unordered, stalled or mismatched search",
   assert.equal((await run([item,boundary],{latest:false})).complete,false);
   assert.equal((await run([],{empty:true})).complete,true);
 });
-test("a video leaves only its author for the cloud",async ()=>{
-  const result=await run([{...item,video:true}, {...item,id:"2",handle:"Bob"},boundary]);
-  assert.deepEqual(result.failed,["sam"]);
-  assert.deepEqual(result.items.map(r=>r.id),["2"]);
+test("a video post keeps its text and cover poster without dropping the author",async ()=>{
+  const poster = "https://pbs.twimg.com/amplify_video_thumb/1/img/poster.jpg";
+  const result=await run([{...item,video:true,videos:[poster]}, {...item,id:"2",handle:"Bob"},boundary]);
+  assert.equal(result.complete,true);
+  assert.deepEqual(result.failed,[]);
+  assert.deepEqual(result.items.map(r=>r.id),["123","2"]);
+  assert.deepEqual(result.items[0].videos,[poster]);
 });
 test("a login page or challenge pauses and hands control to the owner",async ()=>{
   const result=await run([],{error:"manual check"});

@@ -51,6 +51,9 @@ class FakeClient:
     def fetch_scraper_state(self, config_id):
         return {}
 
+    def read_x_windows(self, config_id):
+        return ()
+
     def upsert_scraper_state(self, payload):
         self.states.append(payload)
 
@@ -120,27 +123,32 @@ class RuntimeTest(unittest.TestCase):
         self.assertEqual(self._run(client), (0, ["normal"]))
         self.assertEqual(client.runs[-1]["status"], "partial")
 
-    def test_x_local_read_only_for_enabled_x_source(self):
-        client = FakeClient([_row("x_feed_accounts", True), dict(_row("news", True), scraper="rss")])
+    def test_x_local_read_by_default_for_x_and_fitness_sources(self):
+        client = FakeClient([
+            _row("x_feed_accounts", True),
+            dict(_row("fitness_photo_creators", True), scraper="fitness_photos"),
+            dict(_row("news", True), scraper="rss"),
+        ])
         windows = ({"kind": "feed"},)
-        with patch.dict(os.environ, {"OCTP_X_LOCAL": "1"}), patch.object(
-                client, "read_x_windows", create=True, return_value=windows) as read, patch.object(
+        with patch.object(
+                client, "read_x_windows", return_value=windows) as read, patch.object(
                 global_scrape.SupabaseRestClient, "from_env", return_value=client), patch(
-                "infra.feed_creators.active_creators", return_value=client.creators), patch.object(
+                "infra.feed_creators.active_creators", return_value=[]), patch.object(
                 global_scrape, "run_config", return_value=ScrapeTaskResult(rows=[], items_discovered=0,
                     items_filtered=0, items_enriched=0, state={})) as run:
-            self.assertEqual(global_scrape.run_global_scrape(_args()), 0)
-            read.assert_called_once_with("id-x_feed_accounts")
-            self.assertEqual([c.kwargs["local_windows"] for c in run.call_args_list], [windows, ()])
+            # Non-empty roster for x_feed_accounts and fitness_photo_creators
+            with patch("crawler.runtime.global_scrape.configure_feed", return_value=None):
+                self.assertEqual(global_scrape.run_global_scrape(_args()), 0)
+            self.assertEqual([c.args[0] for c in read.call_args_list], ["id-x_feed_accounts", "id-fitness_photo_creators"])
+            self.assertEqual([c.kwargs["local_windows"] for c in run.call_args_list], [windows, windows, ()])
             read.reset_mock()
-            os.environ["OCTP_X_LOCAL"] = "0"
-            self.assertEqual(global_scrape.run_global_scrape(_args()), 0)
+            with patch.dict(os.environ, {"OCTP_X_LOCAL": "0"}), patch("crawler.runtime.global_scrape.configure_feed", return_value=None):
+                self.assertEqual(global_scrape.run_global_scrape(_args()), 0)
             read.assert_not_called()
 
-    def test_x_receipt_read_failure_never_starts_paid_fetch(self):
+    def test_x_receipt_read_failure_fails_cleanly(self):
         client = FakeClient([_row("x_feed_accounts", True)])
-        with patch.dict(os.environ, {"OCTP_X_LOCAL":"1"}), patch.object(
-                client, "read_x_windows", create=True, side_effect=TimeoutError("receipt unavailable")):
+        with patch.object(client, "read_x_windows", side_effect=TimeoutError("receipt unavailable")):
             with self.assertRaisesRegex(TimeoutError, "receipt unavailable"):
                 self._run(client, write_supabase=True)
             self.assertEqual(client.states, [])

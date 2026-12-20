@@ -168,10 +168,9 @@ def run_global_scrape(args: argparse.Namespace) -> int:
                 if roster and config["scraper"] == "fitness_photos":
                     state["feed_profiles"] = fitness_profiles(roster)
                 windows = ()
-                if (os.getenv("OCTP_X_LOCAL") == "1" and config.get("id")
-                        and config["scraper"] in ("twitter_feed", "twitter_twscrape")):
-                    # An empty list is a miss. A database error is not evidence of a miss:
-                    # do not buy results which may already exist or cannot be committed.
+                if (os.getenv("OCTP_X_LOCAL", "1") != "0" and config.get("id")
+                        and config["scraper"] in ("twitter_feed", "twitter_twscrape", "fitness_photos")):
+                    # Local windows are the primary collection input for X and Instagram.
                     windows = client.read_x_windows(config["id"])
                 result = run_config(
                     config,
@@ -204,6 +203,7 @@ def run_global_scrape(args: argparse.Namespace) -> int:
                 total_items += len(result.rows)
                 total_written += written
 
+                feed_errors = (result.state or {}).pop("feed_errors", {}) if isinstance(result.state, dict) else {}
                 # State (e.g. the feed cursor) only advances when the rows reached
                 # the durable sink; a JSONL-only test run must not skip ahead.
                 if config.get("id") and not args.write_supabase:
@@ -221,9 +221,15 @@ def run_global_scrape(args: argparse.Namespace) -> int:
                 if roster and args.write_supabase:
                     authors = Counter((row.get("author_id") or "").lower() for row in result.rows)
                     counts = authors
+                    errors_by_key = feed_errors
                     if config["scraper"] == "twitter_feed":
                         counts = {r["creator_key"]: authors[r["account"].lower()] for r in roster}
-                    record_checks(client, roster, checked_at, (result.state or {}).get("feed_errors", {}), counts)
+                        errors_by_key = {
+                            r["creator_key"]: feed_errors[r["account"].lower()]
+                            for r in roster
+                            if r["account"].lower() in feed_errors
+                        }
+                    record_checks(client, roster, checked_at, errors_by_key, counts)
                 _update_task_safe(
                     client,
                     task_id,

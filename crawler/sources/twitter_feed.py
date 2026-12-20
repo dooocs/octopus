@@ -1,15 +1,12 @@
 """Original posts of watched X accounts, one time window per run (the 动态 tab).
 
-Design: docs/feed-pipeline-design.md §4.
+Design: docs/feed-pipeline-design.md §4 & docs/x-local-collector.md.
 
+- Source: validated local collection windows uploaded by the Mac collector
+  (`octp_x.windows`). No third-party X API provider is used.
 - Window: from the cursor the last successful run left in the scraper state
-  (minus a small overlap) to now. Scheduled 06:00–01:00 Beijing time, so the
-  06:00 run covers 01:00–06:00 and the others one hour; a late or skipped run
-  never leaves a gap. The cursor only moves when the whole task succeeds
-  (the runtime persists ctx.state after a successful run only).
-- Query: all accounts in as few advanced searches as possible, bounded by the
-  window, instead of one timeline page per account (billing is per returned
-  tweet).
+  (minus a small overlap) to the committed local window end time. The cursor
+  only moves when at least one local window was accepted and the task succeeds.
 - Kept: original posts and the author's replies to themselves (threads).
   Dropped: retweets, quote posts, replies to other accounts. Each tweet is its
   own raw_item; threads are merged by the processing layer from
@@ -17,19 +14,18 @@ Design: docs/feed-pipeline-design.md §4.
 - Text: t.co links are resolved before storing (clean_text): the link X
   appends for the tweet's own photo/video is removed (the media itself is in
   context_content.media and archived to OSS), every other t.co link becomes
-  its expanded URL. displayTextRange is not used: it ends at ~280 characters
-  on long posts.
-- Media: photos, video covers, videos/GIFs (an mp4 of at most 720p, up to
-  50MB) and avatars are archived to OSS (media/x/…). X's own URLs are never
-  stored: normalize strips them, and media that failed to archive is dropped.
+  its expanded URL.
+- Media: photos, video covers, and avatars are archived to OSS (media/x/…).
+  X's own URLs are never stored: normalize strips them, and media that failed
+  to archive is dropped.
 """
 
 from __future__ import annotations
 
-import hashlib
-import re
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
+import hashlib
+import re
 from typing import Any
 
 from crawler.core.contracts import (
@@ -45,13 +41,9 @@ from crawler.core.registry import register_adapter
 from infra.gateways.oss import OSS_CUSTOM_DOMAIN, archive_media, archive_video
 
 from .spec_helpers import INTEGER, STRING_ARRAY, default_input, input_schema
-from .twitterapi_io import TwitterApiClient, media_of, parse_created_at, require_api_key
-from .x_local import select_windows
+from .x_local import media_of, parse_created_at, select_windows
 
-SEARCH_ENDPOINT = "/twitter/tweet/advanced_search"
 MEDIA_PREFIX = "media/x"
-# Length budget of the "(from:a OR from:b …)" part of one query.
-MAX_FROM_CLAUSE_CHARS = 400
 CURSOR_KEY = "feed_cursor"
 
 KIND_ORIGINAL = "original"
@@ -83,32 +75,8 @@ def fetch_window(state: dict[str, Any], now: datetime, *, max_lookback_hours: in
     return since, now
 
 
-def account_batches(accounts: list[str], max_chars: int = MAX_FROM_CLAUSE_CHARS) -> list[list[str]]:
-    batches: list[list[str]] = []
-    current: list[str] = []
-    length = 0
-    for account in accounts:
-        term = f"from:{account}"
-        extra = len(term) + (4 if current else 0)  # " OR "
-        if current and length + extra > max_chars:
-            batches.append(current)
-            current, length = [], 0
-            extra = len(term)
-        current.append(account)
-        length += extra
-    if current:
-        batches.append(current)
-    return batches
-
-
-def build_query(accounts: list[str], since: datetime, until: datetime) -> str:
-    clause = " OR ".join(f"from:{a}" for a in accounts)
-    return f"({clause}) since_time:{int(since.timestamp())} until_time:{int(until.timestamp())}"
-
-
 # A link to a tweet: x.com/<user>/status/<id> (also twitter.com, mobile., www.).
 _STATUS_LINK = re.compile(r"^https?://(?:(?:www|mobile)\.)?(?:x|twitter)\.com/\w+/status(?:es)?/(\d+)", re.I)
-# Keys twitterapi.io (and older X payloads) use to mark a retweet or a quote.
 _RETWEET_KEYS = ("retweeted_tweet", "retweetedTweet", "retweeted_status")
 _QUOTE_KEYS = ("quoted_tweet", "quotedTweet", "quoted_status", "quoted_status_id", "quotedTweetId", "quoted_status_id_str")
 _QUOTE_FLAGS = ("is_quote_status", "isQuote", "isQuoteStatus")
@@ -184,7 +152,7 @@ def _normalize_handle(value: str) -> str:
 class TwitterFeedAdapter(SourceAdapterBase):
     spec = ChannelSpec(
         scraper="twitter_feed",
-        label="Twitter / X 动态（博主时间线）",
+        label="Twitter / X 动态（本机采集）",
         group="Social",
         default_source_type="social",
         default_item_type="post",
@@ -199,13 +167,10 @@ class TwitterFeedAdapter(SourceAdapterBase):
             fetch={"max_lookback_hours": 24, "overlap_minutes": 5, "max_pages": 25},
             enrich=[{"name": "media_archive"}],
         ),
-        required_secrets=["TWITTERAPI_IO_KEY"],
+        required_secrets=[],
         supported_enrichers=["media_archive"],
-        description="按时间窗口抓取关注账号的原创推文和自己的 thread（排除转推、引用、回复他人），图片和视频转存 OSS，不保存 X 的原始媒体链接。",
+        description="读取 Mac 本机采集上传的时间窗口，保留原创推文和作者自己的 thread（排除转推、引用、回复他人），图片和视频封面转存 OSS，不保存 X 原始媒体链接。",
     )
-
-    # Tests inject an httpx transport here.
-    transport = None
 
     def discover(self, ctx: RunContext, config: ScraperConfig) -> list[SourceRecord]:
         accounts = [_normalize_handle(str(a)) for a in config.input.source.get("watch_accounts", []) if str(a).strip()]
@@ -219,43 +184,37 @@ class TwitterFeedAdapter(SourceAdapterBase):
             max_lookback_hours=int(fetch.get("max_lookback_hours") or 24),
             overlap_minutes=int(fetch.get("overlap_minutes") or 5),
         )
-        max_pages = int(fetch.get("max_pages") or 25)
 
         local = select_windows(ctx, config, since, until)
+        if not local.accounts:
+            raise RuntimeError(
+                f"No fresh local X windows for {config.sub_source_type} (0/{len(accounts)} accounts covered)"
+            )
         until = local.until
         missing = [a for a in accounts if a not in local.accounts]
-        tweets = {key: item for key, (item, _) in local.tweets.items()}
-        requests = 0
-        truncated: list[str] = []
         if missing:
-            with TwitterApiClient(require_api_key(), transport=self.transport) as client:
-                for batch in account_batches(missing):
-                    query = build_query(batch, since, until)
-                    cursor = ""
-                    for page in range(max_pages):
-                        body = client.get(SEARCH_ENDPOINT, {"query": query, "queryType": "Latest", "cursor": cursor})
-                        if not isinstance(body.get("tweets"), list):
-                            raise RuntimeError("X feed response missing tweets")
-                        for raw in body["tweets"]:
-                            if isinstance(raw, dict) and raw.get("id"):
-                                tweets.setdefault(str(raw["id"]), raw)
-                        cursor = str(body.get("next_cursor") or "")
-                        if not body.get("has_next_page"):
-                            break
-                        if not cursor:
-                            raise RuntimeError("X feed page has no continuation token")
-                    else:
-                        truncated.append(",".join(batch))
-                requests = client.requests
+            print(
+                f"::warning::twitter_feed partial local coverage for {config.sub_source_type}: "
+                f"{len(local.accounts)}/{len(accounts)} accounts covered, missing={len(missing)}"
+            )
+            ctx.state["feed_errors"] = {a: "Missing local X window" for a in missing}
+        else:
+            ctx.state.pop("feed_errors", None)
 
-        if truncated:
-            raise RuntimeError(f"X feed truncated after {max_pages} pages for {truncated}")
+        tweets = {key: item for key, (item, _) in local.tweets.items()}
         print(
             f"  twitter_feed window {since.isoformat()} → {until.isoformat()}: "
-            f"{len(tweets)} tweets in {requests} request(s)"
+            f"{len(tweets)} tweets from local ({len(local.accounts)}/{len(accounts)} accounts)"
         )
         ctx.state[CURSOR_KEY] = until.isoformat()
-        ctx.state["last_window"] = {"since": since.isoformat(), "until": until.isoformat(), "tweets": len(tweets), "requests": requests}
+        ctx.state["last_window"] = {
+            "since": since.isoformat(),
+            "until": until.isoformat(),
+            "tweets": len(tweets),
+            "requests": 0,
+            "covered_accounts": len(local.accounts),
+            "total_accounts": len(accounts),
+        }
 
         watched = set(accounts)
         records: list[SourceRecord] = []
@@ -317,7 +276,7 @@ class TwitterFeedAdapter(SourceAdapterBase):
         author = raw.get("author") or {}
         handle = str(author.get("userName") or "")
         if _normalize_handle(handle) not in watched:
-            return None  # a search hit from an account we do not watch
+            return None
         tweet_id = str(raw["id"])
         text, links = clean_text(raw)
         kind = classify(raw)
@@ -341,8 +300,6 @@ class TwitterFeedAdapter(SourceAdapterBase):
                     "is_root": kind == KIND_ORIGINAL and conversation_id == tweet_id,
                     "in_reply_to_id": str(raw.get("inReplyToId") or "") or None,
                 },
-                # source_url / video_source_url are X's CDN; they only live until
-                # enrich has archived the files and are stripped in normalize.
                 "media": [media_source(m) for m in media_of(raw)],
                 "links": links,
             },
@@ -361,7 +318,6 @@ class TwitterFeedAdapter(SourceAdapterBase):
 
 
 VIDEO_TYPES = ("video", "animated_gif")
-# Keys of an archived media item kept in raw_items (and copied to the site).
 ARCHIVED_KEYS = ("type", "url", "key", "width", "height", "video_url", "video_key", "video_too_large", "duration_ms")
 
 
@@ -388,22 +344,17 @@ class MediaStats:
     videos: int = 0
     video_too_large: int = 0
     video_failed: int = 0
-    video_missing: int = 0  # no mp4 variant in the API response
+    video_missing: int = 0
 
     def __str__(self) -> str:
         return " ".join(f"{k}={v}" for k, v in self.__dict__.items())
 
 
 def archive_post_media(items: list[dict[str, Any]], stats: MediaStats) -> list[dict[str, Any]]:
-    """Archives a post's media to OSS; returns only the archived items, without X URLs.
-
-    Photos: the image. Videos and GIFs: the cover image (required, it is the
-    poster) and the mp4. A video over the size cap keeps its cover with
-    video_too_large; one whose mp4 failed keeps its cover only (next run retries).
-    """
+    """Archives a post's media to OSS; returns only the archived items, without X URLs."""
     archived: list[dict[str, Any]] = []
     for item in items:
-        if item.get("url") and not item.get("source_url"):  # already archived
+        if item.get("url") and not item.get("source_url"):
             archived.append(item)
             continue
         cover = archive_media(str(item.get("source_url") or ""), MEDIA_PREFIX) if item.get("source_url") else None
@@ -434,11 +385,7 @@ def archive_post_media(items: list[dict[str, Any]], stats: MediaStats) -> list[d
 
 
 def strip_x_sources(context_content: dict[str, Any], extra: dict[str, Any]) -> bool:
-    """Drops every X CDN URL from a feed row in place; returns whether anything changed.
-
-    Media that never made it to OSS is dropped with its source URL: the site
-    only ever shows our own copies.
-    """
+    """Drops every X CDN URL from a feed row in place; returns whether anything changed."""
     changed = extra.pop("avatar_source_url", None) is not None
     media = context_content.get("media")
     if isinstance(media, list):
@@ -456,5 +403,4 @@ def strip_x_sources(context_content: dict[str, Any], extra: dict[str, Any]) -> b
 def _full_size_avatar(url: Any) -> str | None:
     if not url:
         return None
-    # X serves "_normal" (48px) thumbnails by default; "_400x400" is the full avatar.
-    return str(url).replace("_normal.", "_400x400.")
+    return re.sub(r"_(?:normal|bigger|x96)\.", "_400x400.", str(url))

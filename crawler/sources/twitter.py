@@ -1,20 +1,14 @@
+"""Daily X account and keyword adapter backed exclusively by Mac local collection windows."""
 from __future__ import annotations
 
-import asyncio
 from dataclasses import dataclass
-from datetime import datetime, timezone, timedelta
-
-import httpx
-from tenacity import retry, retry_if_exception_type, stop_after_attempt, wait_exponential
+from datetime import datetime, timedelta, timezone
 
 from crawler.core.contracts import ChannelSpec, RawItem, RunContext, ScraperConfig, SourceAdapterBase, SourceRecord
 from crawler.core.registry import register_adapter
 
 from .spec_helpers import INTEGER, STRING_ARRAY, default_input, input_schema
-from .twitterapi_io import TwitterApiRetryableError, check_response, parse_created_at, require_api_key
-from .x_local import select_windows
-
-_SEM = asyncio.Semaphore(5)
+from .x_local import parse_created_at, select_windows
 
 
 @dataclass
@@ -43,10 +37,9 @@ def _parse_twitter_date(value: str) -> datetime:
 
 @register_adapter
 class TwitterAdapter(SourceAdapterBase):
-    BASE_URL = "https://api.twitterapi.io"
     spec = ChannelSpec(
         scraper="twitter_twscrape",
-        label="Twitter / X",
+        label="Twitter / X（本机采集）",
         group="Social",
         default_source_type="social",
         default_item_type="post",
@@ -61,59 +54,35 @@ class TwitterAdapter(SourceAdapterBase):
             fetch={"max_age_days": 2},
             filters={"timeline_min_faves": 50},
         ),
-        required_secrets=["TWITTERAPI_IO_KEY"],
-        description="抓取关注账号和关键词命中的推文。",
+        required_secrets=[],
+        description="读取 Mac 本机采集上传的关注账号和关键词命中推文。",
     )
 
     def discover(self, ctx: RunContext, config: ScraperConfig) -> list[SourceRecord]:
-        # Errors propagate: a missing key, an exhausted balance or an API error
-        # fails the task instead of looking like "no new tweets".
-        return asyncio.run(self._fetch_all(config, ctx))
-
-    async def _fetch_all(self, config: ScraperConfig, ctx: RunContext) -> list[SourceRecord]:
         max_age = int(config.input.fetch.get("max_age_days") or 2)
         now = datetime.now(timezone.utc)
         cutoff = now - timedelta(days=max_age)
         local = select_windows(ctx, config, cutoff, now)
+        if not local.accounts and not local.keywords:
+            raise RuntimeError(f"No fresh local X windows for {config.sub_source_type}")
+
+        missing_keywords = [str(k) for k in config.input.source.get("tracked_keywords", []) if k not in local.keywords]
+        missing_accounts = [
+            str(a) for a in config.input.source.get("watch_accounts", [])
+            if str(a).strip().lstrip("@").lower() not in local.accounts
+        ]
+        if missing_accounts or missing_keywords:
+            print(
+                f"::warning::twitter_twscrape partial local coverage for {config.sub_source_type}: "
+                f"missing_accounts={len(missing_accounts)}, missing_keywords={len(missing_keywords)}"
+            )
+
         seen: set[str] = set()
-        lock = asyncio.Lock()
         records: list[SourceRecord] = []
         for raw, via in local.tweets.values():
-            record = self._to_record(self._from_api_response(raw), cutoff, seen, discover_via=via)
+            record = self._to_record(self._from_local_payload(raw), cutoff, seen, discover_via=via)
             if record:
                 records.append(record)
-        keywords = [str(k) for k in config.input.source.get("tracked_keywords", []) if k not in local.keywords]
-        accounts = [str(a) for a in config.input.source.get("watch_accounts", [])
-                    if str(a).strip().lstrip("@").lower() not in local.accounts]
-        if not keywords and not accounts:
-            return records
-        api_key = require_api_key()
-
-        async with httpx.AsyncClient(base_url=self.BASE_URL, headers={"X-API-Key": api_key}, timeout=30.0) as client:
-            self._client = client
-
-            async def search_keyword(keyword: str) -> None:
-                async with _SEM:
-                    min_likes = int(config.input.filters.get("min_likes") or 100)
-                    query = f'"{keyword}" -is:retweet lang:en min_faves:{min_likes}'
-                    tweets = await self._paginated_fetch("/twitter/tweet/advanced_search", {"query": query, "queryType": "Latest"}, cutoff)
-                    for tweet in tweets:
-                        record = self._to_record(tweet, cutoff, seen, discover_via="keyword")
-                        if record:
-                            async with lock:
-                                records.append(record)
-
-            async def fetch_account(username: str) -> None:
-                async with _SEM:
-                    tweets = await self._paginated_fetch("/twitter/user/last_tweets", {"userName": username}, cutoff)
-                    for tweet in tweets:
-                        record = self._to_record(tweet, cutoff, seen, discover_via="account")
-                        if record:
-                            async with lock:
-                                records.append(record)
-
-            await asyncio.gather(*[search_keyword(keyword) for keyword in keywords])
-            await asyncio.gather(*[fetch_account(account) for account in accounts])
         return records
 
     def prune(self, ctx: RunContext, records: list[SourceRecord], config: ScraperConfig) -> list[SourceRecord]:
@@ -127,44 +96,7 @@ class TwitterAdapter(SourceAdapterBase):
                 pruned.append(record)
         return pruned
 
-    async def _paginated_fetch(self, endpoint: str, params: dict, cutoff: datetime, max_pages: int = 5) -> list[_Tweet]:
-        all_tweets: list[_Tweet] = []
-        cursor = None
-        for _ in range(max_pages):
-            page_params = {**params}
-            if cursor:
-                page_params["cursor"] = cursor
-            resp = await self._request_with_retry(endpoint, page_params)
-            inner = resp.get("data") if isinstance(resp.get("data"), dict) else {}
-            raw_tweets = resp.get("tweets") if isinstance(resp.get("tweets"), list) else inner.get("tweets", [])
-            tweets = [self._from_api_response(item) for item in raw_tweets]
-            if not tweets:
-                break
-            all_tweets.extend(tweets)
-            if tweets[-1].created_at < cutoff:
-                break
-            if not resp.get("has_next_page"):
-                break
-            cursor = resp.get("next_cursor")
-            if not cursor:
-                break
-        return all_tweets
-
-    @retry(
-        retry=retry_if_exception_type((TwitterApiRetryableError, httpx.TransportError)),
-        wait=wait_exponential(multiplier=1, min=2, max=30),
-        stop=stop_after_attempt(4),
-        reraise=True,
-    )
-    async def _request_with_retry(self, endpoint: str, params: dict) -> dict:
-        resp = await self._client.get(endpoint, params=params)
-        try:
-            body = resp.json()
-        except ValueError:
-            body = None
-        return check_response(resp.status_code, body, resp.text)
-
-    def _from_api_response(self, raw: dict) -> _Tweet:
+    def _from_local_payload(self, raw: dict) -> _Tweet:
         author = raw.get("author") or {}
         return _Tweet(
             id=str(raw["id"]),

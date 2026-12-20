@@ -184,6 +184,7 @@ class FitnessPhotosTest(unittest.TestCase):
         tables.select.return_value = [config]
         posts.select.return_value = []
         client.fetch_scraper_state.return_value = {"checked_through": {"paused": "2026-12-02"}}
+        client.read_x_windows.return_value = ()
         client.rpc.return_value = 1
         photo = {"url": "https://example.cdninstagram.com/1.jpg"}
         def read(person, start, until):
@@ -312,3 +313,33 @@ class FitnessPhotosTest(unittest.TestCase):
             with self.assertRaises(requests.HTTPError):
                 page("https://www.instagram.com/chloe_t/")
         self.assertEqual(get.call_count, 1)
+
+    def test_local_instagram_window_skips_remote_http_for_covered_creator(self):
+        from datetime import datetime
+        from crawler.sources.fitness_photos import SHANGHAI
+        now = datetime.now(SHANGHAI).replace(microsecond=0)
+        config = {**configuration((now - timedelta(days=3)).isoformat()), "id": "fit-1"}
+        config["input"]["source"] = {"creators": ["na-rin"]}
+        end = now - timedelta(minutes=3)
+        start = now - timedelta(days=5)
+        window = {
+            "config_id": "fit-1",
+            "kind": "instagram",
+            "targets": ["na-rin"],
+            "start_at": start.isoformat(),
+            "end_at": end.isoformat(),
+            "items": [{
+                "post_id": "DhFp7llHebs",
+                "source": "https://www.instagram.com/rrin___175/p/DhFp7llHebs/",
+                "published": (end - timedelta(hours=1)).isoformat(),
+                "caption": "Gym day",
+                "photos": [{"url": "https://scontent.cdninstagram.com/p1.jpg", "alt": "photo"}],
+            }],
+        }
+        ctx = RunContext(now.date().isoformat(), state={}, local_windows=(window,))
+        with patch("crawler.sources.fitness_photos.collect_creator") as remote:
+            rows = FitnessPhotos().discover(ctx, ScraperConfig.from_mapping(config))
+        remote.assert_not_called()
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0].url, "https://www.instagram.com/rrin___175/p/DhFp7llHebs/")
+        self.assertEqual(ctx.state["checked_through"]["na-rin"], end.isoformat())

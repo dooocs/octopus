@@ -16,8 +16,11 @@ const deadline = () => { if (Date.now() > expiry) stop("time budget"); };
 async function guard() {
   const fault = await page.evaluate(() => {
     if (location.hostname !== "x.com") return "unexpected host";
-    if (location.pathname.startsWith("/i/flow/") || location.pathname.startsWith("/account/") ||
-        document.querySelector('[role=dialog]') ||
+    if (location.pathname.startsWith("/i/flow/") || location.pathname.startsWith("/account/"))
+      return "manual check";
+    const dialogs = [...document.querySelectorAll('[role=dialog]')];
+    const blockingDialog = dialogs.some(d => !/You.?re in control[\s\S]*Ads on X/i.test(d.innerText || ""));
+    if (blockingDialog ||
         /rate limit exceeded|you are rate limited|verify you are human|unusual activity|超出频率|已达上限|请验证|验证你的身份|登录到 X/i.test(document.body.innerText))
       return "manual check";
     if (!document.querySelector('a[href="/home"]')) return "signed out";
@@ -29,6 +32,7 @@ async function guard() {
 
 async function read(id) {
   return page.evaluate(target => {
+    const upgradePhoto = src => src.replace(/([?&]name=)(?:small|360x360|240x240)\b/, "$1large");
     const rows = [];
     for (const card of document.querySelectorAll("article")) {
       if (card.parentElement.closest("article")) continue;
@@ -51,12 +55,20 @@ async function read(id) {
       const counts = [...card.querySelectorAll('[role=group]')].filter(own)
         .map(n => n.getAttribute("aria-label") || "").join(" ");
       const metric = pattern => Number((counts.match(pattern)?.[1] || "0").replaceAll(",", ""));
-      const photos = [...card.querySelectorAll('img[src^="https://pbs.twimg.com/media/"]')]
-        .filter(own).map(img => img.src);
+      const photos = [...new Set([...card.querySelectorAll('img[src^="https://pbs.twimg.com/media/"]')]
+        .filter(own).map(img => upgradePhoto(img.src)))];
+      const videoPosters = new Set();
+      for (const v of [...card.querySelectorAll('video[poster^="https://pbs.twimg.com/"]')].filter(own)) {
+        if (v.poster) videoPosters.add(v.poster);
+      }
+      for (const img of [...card.querySelectorAll('[data-testid="videoPlayer"] img[src^="https://pbs.twimg.com/"], [data-testid="videoComponent"] img[src^="https://pbs.twimg.com/"]')].filter(own)) {
+        if (img.src) videoPosters.add(img.src);
+      }
+      const videos = [...videoPosters];
       const avatar = card.querySelector('img[src^="https://pbs.twimg.com/profile_images/"]')?.src || "";
       const quote = !!card.querySelector('article,div[role="link"] time') ||
         [...(body?.querySelectorAll('a') || [])].some(l => /https?:\/\/(x|twitter)\.com\/\w+\/status\//.test(l.innerText));
-      rows.push({id, handle, at: time.dateTime, text, lang: body?.lang || "", avatar, photos,
+      rows.push({id, handle, at: time.dateTime, text, lang: body?.lang || "", avatar, photos, videos,
         name: card.querySelector('[data-testid="User-Name"]')?.innerText.split("\n")[0] || handle,
         kind: quote ? "quote" : "original",
         truncated: [...card.querySelectorAll('[data-testid="tweet-text-show-more-link"]')].some(own),
@@ -103,16 +115,16 @@ async function search(query) {
       if (row.advertised || seen.has(row.id)) continue;
       seen.add(row.id);
       const when = Date.parse(row.at);
-      if (!Number.isFinite(when) || when > previous + 60000) stop("unordered results");
+      if (!Number.isFinite(when) || when > previous + 180000) stop("unordered results");
       if (!byKeyword && !allowed.includes(row.handle.toLowerCase())) stop("wrong account");
-      previous = when;
+      previous = Math.min(previous, when);
       if (when < start) { crossed = true; continue; }
       if (when < end) found.set(row.id, row);
     }
     if (crossed) return [...found.values()];
     const last = rows.at(-1).id;
     await page.mouse.move(380, 430, {label:"Read next search results"});
-    await page.mouse.wheel(0, 700, {label:"Read next search results"});
+    await page.mouse.wheel(0, 1400, {label:"Read next search results"});
     // Never infer exhaustion from an unchanging or detached virtual list.
     await page.waitForFunction(id => {
       const t = [...document.querySelectorAll("article a time")].at(-1);
@@ -152,12 +164,12 @@ async function collect() {
       if (failed.has(row.handle.toLowerCase())) continue;
       try {
         if (row.truncated || index === 1) row=await detail(row, index===1);
-        if (row.truncated || (!row.text && !row.photos.length)) stop("missing body");
+        const hasMedia = (row.photos && row.photos.length) || (row.videos && row.videos.length);
+        if (row.truncated || (!row.text && !hasMedia)) stop("missing body");
         if (daily && !row.countsKnown) stop("missing engagement");
-        if (!daily && row.video) stop("video needs original archive");
       } catch (e) {
-        if (byKeyword || !["incomplete detail","unresolved thread","missing body","missing engagement",
-                           "video needs original archive"].includes(e.message)) throw e;
+        if (byKeyword || !["incomplete detail","unresolved thread","missing body","missing engagement"]
+            .includes(e.message)) throw e;
         failed.add(row.handle.toLowerCase());
         continue;
       }
@@ -174,6 +186,7 @@ try {
   if (manual) await task.handOff();
   console.log("OCTP_RESULT " + JSON.stringify({complete:false,manual,reason:
     ["page failure","wrong search","no verifiable time boundary","page cap","unordered results",
-     "video needs original archive","missing engagement","missing body","incomplete detail",
-     "time budget","unresolved thread","wrong account"].includes(error.message) ? error.message : "browser unavailable"}));
+     "missing engagement","missing body","incomplete detail",
+     "time budget","unresolved thread","wrong account"].includes(error.message) ? error.message : "browser unavailable",
+    detail: String(error && error.message || "").slice(0, 120)}));
 }

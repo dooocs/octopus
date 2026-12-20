@@ -14,6 +14,7 @@ import requests
 
 from crawler.core.contracts import ChannelSpec, RawItem, SourceAdapterBase, SourceRecord
 from crawler.core.registry import register_adapter
+from crawler.sources.instagram_local import select_instagram_windows
 from crawler.sources.spec_helpers import STRING, STRING_ARRAY, default_input, input_schema
 
 ASSETS = Path(__file__).with_name("fitness_assets")
@@ -361,17 +362,40 @@ class FitnessPhotos(SourceAdapterBase):
 
         records = []
         failures = []
+        since_by_key = {}
+        for person in people:
+            key = person["key"]
+            since = enrolled
+            if joined.get(key):
+                since = max(since, published(joined[key]) - timedelta(hours=person.get("initial_lookback_hours", 0)))
+            if cursors.get(key):
+                since = max(since, published(cursors[key]))
+            since_by_key[key] = since
+
+        local_posts, local_until = select_instagram_windows(
+            ctx.local_windows, config.id, profiles, since_by_key, until
+        )
+        for person in people:
+            key = person["key"]
+            if key not in local_until:
+                continue
+            matched = [
+                photo_record(person, post)
+                for post in local_posts.get(key, [])
+                if not EXCLUDE.search(post["caption"])
+            ]
+            records.extend(matched)
+            cursors[key] = local_until[key]
+            print(f'{person["name"]}: local Instagram window, {len(matched)} new photo posts in window', flush=True)
+
         with ThreadPoolExecutor(max_workers=3) as web, ThreadPoolExecutor(max_workers=1) as instagram:
             futures = []
             for person in people:
-                pool = instagram if person["platform"] == "instagram" else web
                 key = person["key"]
-                since = enrolled
-                if joined.get(key):
-                    since = max(since, published(joined[key]) - timedelta(hours=person.get("initial_lookback_hours", 0)))
-                if cursors.get(key):
-                    since = max(since, published(cursors[key]))
-                futures.append((person, pool.submit(read, person, since)))
+                if key in local_until:
+                    continue
+                pool = instagram if person["platform"] == "instagram" else web
+                futures.append((person, pool.submit(read, person, since_by_key[key])))
             for person, future in futures:
                 try:
                     records.extend(future.result())

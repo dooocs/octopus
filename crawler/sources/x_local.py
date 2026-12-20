@@ -1,9 +1,10 @@
 """Short-lived, source-scoped results from the Mac. Never cache a partial browser page."""
 from __future__ import annotations
 
-import re
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
+from email.utils import parsedate_to_datetime
+import re
 from typing import Any
 from urllib.parse import urlsplit
 
@@ -15,10 +16,64 @@ ID = re.compile(r"[0-9]{1,22}")
 
 
 def stamp(value: str) -> datetime:
-    dt = datetime.fromisoformat(value)
+    dt = datetime.fromisoformat(value.replace("Z", "+00:00"))
     if not dt.tzinfo:
         raise ValueError("missing timezone")
     return dt.astimezone(timezone.utc)
+
+
+def parse_created_at(value: str) -> datetime:
+    """Parse RFC 2822 or ISO 8601 tweet timestamps."""
+    try:
+        return parsedate_to_datetime(value)
+    except (TypeError, ValueError):
+        return datetime.fromisoformat(value.replace("Z", "+00:00"))
+
+
+@dataclass(frozen=True)
+class MediaRef:
+    type: str  # photo | video | animated_gif
+    url: str  # image URL: the photo itself, or a video's cover
+    width: int | None = None
+    height: int | None = None
+    key: str | None = None
+    video_url: str | None = None
+    duration_ms: int | None = None
+
+
+def _int_or_none(value: Any) -> int | None:
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return None
+
+
+def media_of(raw: dict[str, Any]) -> list[MediaRef]:
+    """Photos and video covers attached to a normalized tweet payload."""
+    container = raw.get("extendedEntities") or raw.get("extended_entities") or {}
+    items = container.get("media") if isinstance(container, dict) else None
+    if not items and isinstance(raw.get("media"), list):
+        items = raw["media"]
+    refs: list[MediaRef] = []
+    for item in items or []:
+        if not isinstance(item, dict):
+            continue
+        url = item.get("media_url_https") or item.get("media_url") or item.get("url")
+        if not url or not str(url).startswith("http"):
+            continue
+        info = item.get("original_info") or {}
+        kind = str(item.get("type") or "photo")
+        key = item.get("media_key") or item.get("id_str") or item.get("id")
+        refs.append(
+            MediaRef(
+                type=kind,
+                url=str(url),
+                width=_int_or_none(info.get("width")),
+                height=_int_or_none(info.get("height")),
+                key=str(key) if key else None,
+            )
+        )
+    return refs
 
 
 def _image(value: str) -> str:
@@ -29,7 +84,7 @@ def _image(value: str) -> str:
 
 
 def as_tweet(item: dict, allowed: set[str] | None, start: datetime, end: datetime) -> dict:
-    """Rebuild the existing adapter input; never trust URLs or nested API payloads from a device."""
+    """Rebuild the existing adapter input; never trust URLs or nested payloads from a device."""
     handle, tid, text = item["handle"], item["id"], item["text"]
     if not HANDLE.fullmatch(handle) or not ID.fullmatch(tid) or not start <= stamp(item["at"]) < end:
         raise ValueError("invalid tweet identity or time")
@@ -38,7 +93,9 @@ def as_tweet(item: dict, allowed: set[str] | None, start: datetime, end: datetim
     if not isinstance(text, str) or len(text) > 50000 or item.get("truncated") is not False:
         raise ValueError("invalid or folded text")
     photos = [{"type": "photo", "media_url_https": _image(src)} for src in item.get("photos", [])]
-    if not text.strip() and not photos:
+    videos = [{"type": "video", "media_url_https": _image(src)} for src in item.get("videos", [])]
+    media = [*photos, *videos]
+    if not text.strip() and not media:
         raise ValueError("empty tweet")
     if item.get("kind") not in ("original", "thread_reply", "quote"):
         raise ValueError("indeterminate post kind")
@@ -47,7 +104,7 @@ def as_tweet(item: dict, allowed: set[str] | None, start: datetime, end: datetim
         "url": f"https://x.com/{handle}/status/{tid}",
         "author": {"userName": handle, "name": str(item.get("name") or handle)[:120],
                    "profilePicture": _image(item.get("avatar", ""))},
-        "extendedEntities": {"media": photos}, "isQuote": item["kind"] == "quote",
+        "extendedEntities": {"media": media}, "isQuote": item["kind"] == "quote",
     }
     for metric in ("like", "reply", "retweet", "view"):
         count = item.get(metric, 0)
@@ -70,18 +127,18 @@ class Coverage:
 
 
 def select_windows(ctx: RunContext, config: ScraperConfig, since: datetime, now: datetime) -> Coverage:
-    """Use one common watermark. The next poll starts there, even for a mixed local/API run."""
+    """Use one common watermark. The next poll starts from the committed local end time."""
     result = Coverage(now)
     account_set = {str(a).strip().lstrip("@").lower() for a in config.input.source.get("watch_accounts", [])}
     keywords = set(config.input.source.get("tracked_keywords", []))
     feed = config.scraper == "twitter_feed"
     hourly = config.sub_source_type == "x_feed_accounts"
-    age = timedelta(minutes=25 if hourly else 90)
+    age = timedelta(minutes=55 if hourly else 120)
     for window in ctx.local_windows:  # RPC returns newest first
         try:
             kind = window["kind"]
             end, start = stamp(window["end_at"]), stamp(window["start_at"])
-            if not (now-age <= end <= now and start <= since < end):
+            if not (now - age <= end <= now + timedelta(seconds=60) and start <= since < end):
                 continue
             if (result.accounts or result.keywords) and result.until != end:
                 continue

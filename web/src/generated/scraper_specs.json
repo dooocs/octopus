@@ -720,7 +720,14 @@
           "tanshui-wu",
           "shiying-vivi",
           "angela-waiwai",
-          "muqi-miya"
+          "muqi-miya",
+          "shim-euddeum",
+          "park-seoyeon",
+          "kim-nayoung-runner",
+          "tomo-okabe",
+          "aya-fitness",
+          "na-rin",
+          "yuri-nakajima"
         ]
       },
       "fetch": {
@@ -2490,7 +2497,7 @@
   },
   {
     "scraper": "twitter_feed",
-    "label": "Twitter / X 动态（博主时间线）",
+    "label": "Twitter / X 动态（本机采集）",
     "group": "Social",
     "default_source_type": "social",
     "default_item_type": "post",
@@ -2576,18 +2583,16 @@
         }
       ]
     },
-    "required_secrets": [
-      "TWITTERAPI_IO_KEY"
-    ],
+    "required_secrets": [],
     "supported_enrichers": [
       "media_archive"
     ],
     "rate_limit": {},
-    "description": "按时间窗口抓取关注账号的原创推文和自己的 thread（排除转推、引用、回复他人），图片和视频转存 OSS，不保存 X 的原始媒体链接。"
+    "description": "读取 Mac 本机采集上传的时间窗口，保留原创推文和作者自己的 thread（排除转推、引用、回复他人），图片和视频封面转存 OSS，不保存 X 原始媒体链接。"
   },
   {
     "scraper": "twitter_twscrape",
-    "label": "Twitter / X",
+    "label": "Twitter / X（本机采集）",
     "group": "Social",
     "default_source_type": "social",
     "default_item_type": "post",
@@ -2675,12 +2680,10 @@
       },
       "enrich": []
     },
-    "required_secrets": [
-      "TWITTERAPI_IO_KEY"
-    ],
+    "required_secrets": [],
     "supported_enrichers": [],
     "rate_limit": {},
-    "description": "抓取关注账号和关键词命中的推文。"
+    "description": "读取 Mac 本机采集上传的关注账号和关键词命中推文。"
   },
   {
     "scraper": "uneed",
