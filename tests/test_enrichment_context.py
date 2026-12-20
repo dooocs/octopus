@@ -467,6 +467,72 @@ class V2EXEnrichmentTest(unittest.TestCase):
         self.assertEqual(row["context_content"]["post_content"], "Post body")
         self.assertEqual([reply["author"] for reply in row["context_content"]["top_comments"]], ["high", "low"])
 
+    def test_v2ex_extracts_paragraphs_links_subtles_and_html_thanks(self) -> None:
+        topic = {
+            "id": 99,
+            "url": "https://www.v2ex.com/t/99",
+            "title": "Rust B站客户端开源",
+            "content": "第一段说明。\r\n\r\n项目地址：[GitHub](https://github.com/demo/app)",
+            "content_rendered": "<p>第一段说明。</p><p>项目地址：<a href='https://github.com/demo/app'>GitHub</a></p>",
+            "replies": 3,
+            "created": int(time.time()),
+            "member": {"username": "op"},
+            "node": {"title": "程序员"},
+        }
+        replies = [
+            {"id": 101, "member": {"username": "first"}, "content": "普通回复"},
+            {"id": 102, "member": {"username": "best"}, "content": "高赞实测回复\r\n第二行"},
+        ]
+        html = """
+        <html><body>
+          <div class="header"><small class="gray">op · 1 小时前 · 4,321 次点击</small></div>
+          <div class="cell"><div class="topic_content"><p>第一段说明。</p></div></div>
+          <div class="subtle">
+            <span class="fade">第 1 条附言</span>
+            <div class="topic_content"><p>补充了 macOS 安装包和 <a href="https://example.com/release">下载页</a></p></div>
+          </div>
+          <div id="r_101" class="cell" data-reply-id="101"></div>
+          <div id="r_102" class="cell" data-reply-id="102">
+            <span class="small fade"><img src="/static/img/heart_20250818.png" alt="❤️" />7</span>
+          </div>
+        </body></html>
+        """
+
+        def fake_get(url: str, **kwargs: object) -> _FakeResponse:
+            if url.endswith("/api/topics/hot.json"):
+                return _FakeResponse([topic])
+            if url.endswith("/api/replies/show.json"):
+                return _FakeResponse(replies)
+            return _FakeResponse(text=html)
+
+        config = {
+            "scraper": "community_v2ex",
+            "name": "V2EX",
+            "enabled": True,
+            "source_type": "community",
+            "sub_source_type": "v2ex_hot",
+            "item_type": "discussion",
+            "input": {
+                "source": {},
+                "fetch": {"top_n": 1, "top_clicked_limit": 1, "max_replies_to_fetch": 10, "max_replies_to_keep": 10},
+                "filters": {},
+                "enrich": [{"name": "top_replies", "when": "always"}],
+            },
+        }
+
+        with patch("crawler.sources.community_v2ex.http_get", side_effect=fake_get):
+            result = run_config(config, "2026-06-20")
+
+        row = result.rows[0]
+        self.assertEqual(row["metrics"]["clicks"], 4321)
+        self.assertIn("https://github.com/demo/app", row["context_content"]["post_content"])
+        self.assertIn("\n\n", row["context_content"]["post_content"])
+        self.assertEqual(len(row["context_content"]["subtles"]), 1)
+        self.assertIn("https://example.com/release", row["context_content"]["subtles"][0])
+        self.assertEqual([r["author"] for r in row["context_content"]["top_comments"]], ["best", "first"])
+        self.assertEqual(row["context_content"]["top_comments"][0]["thanked"], 7)
+        self.assertIn("【附言 1】", row["content"])
+
 
 class LinuxDoEnrichmentTest(unittest.TestCase):
     def test_linuxdo_fetches_post_body_and_top_comments_by_likes(self) -> None:
