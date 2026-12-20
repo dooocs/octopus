@@ -233,8 +233,13 @@ def parse_instagram(person, post_id, doc):
     caption = media["caption"]
     if caption is not None and (not isinstance(caption, dict) or not isinstance(caption.get("text"), str)):
         return None
-    gallery = media.get("carousel_media") if media["media_type"] == 8 else [media]
-    if not gallery or any(item.get("media_type") != 1 for item in gallery):
+    if media["media_type"] == 8:
+        gallery = [item for item in (media.get("carousel_media") or []) if item.get("media_type") == 1]
+    elif media["media_type"] == 1:
+        gallery = [media]
+    else:
+        return None
+    if not gallery:
         return None
     photos = []
     for item in gallery:

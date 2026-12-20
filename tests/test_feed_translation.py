@@ -100,16 +100,19 @@ class CaptionsTable:
 class FitnessPreparationTest(unittest.TestCase):
     def test_translates_both_aliases_once_and_retries_without_source_or_model_calls(self):
         caption = "再び事件です㊙️"
+        delayed_ig = stored("ig", "Morning workout!", hours=72, suffix="ig1")
+        delayed_ig["media"][0]["body_format"] = "author_original"
         table = CaptionsTable(stored("yuri", caption), stored("yuri", caption, pointer=True),
-                              stored("cn", "今天和朋友们完成了训练"), stored("old", "Old diary", hours=24),
+                              stored("cn", "今天和朋友们完成了训练"), delayed_ig,
+                              stored("old", "Old diary", hours=30 * 24),
                               stored("future", "Future diary", hours=-1))
         with patch.dict(os.environ, {"TYPESAFE_API_KEY": ""}), patch("processing.fitness_translation.ChatClient.from_config") as get_chat:
-            get_chat.return_value.complete.return_value = "又出状况了㊙️"
-            self.assertEqual(translate_recent_fitness(table, NOW), (2, set()))
+            get_chat.return_value.complete.side_effect = ["晨间训练！", "又出状况了㊙️"]
+            self.assertEqual(translate_recent_fitness(table, NOW), (3, set()))
             self.assertEqual([(r["prompt_version"], r["text_zh"]) for r in table.rows],
-                             [(4, "又出状况了㊙️"), (4, "又出状况了㊙️"), (4, ""), (2, ""), (2, "")])
+                             [(4, "又出状况了㊙️"), (4, "又出状况了㊙️"), (4, ""), (3, "晨间训练！"), (2, ""), (2, "")])
             self.assertEqual(table.rows[0]["text_original"], caption)
-            get_chat.return_value.complete.assert_called_once()
+            self.assertEqual(get_chat.return_value.complete.call_count, 2)
             table.rows[1].update(prompt_version=2, text_zh="stale editorial")
             self.assertEqual(translate_recent_fitness(table, NOW), (1, set()))
             self.assertEqual(table.rows[1]["text_zh"], "又出状况了㊙️")

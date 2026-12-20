@@ -63,6 +63,18 @@ class FitnessPhotosTest(unittest.TestCase):
         self.assertEqual(post["photos"][2]["url"], "https://test.cdninstagram.com/2.jpg")
         self.assertIsNone(parse_instagram({"account": "other"}, "code", doc))
 
+        mixed = {**media, "carousel_media": [pics[0], {"media_type": 2, "image_versions2": {"candidates": [{"url": "https://test.cdninstagram.com/v.jpg"}]}}, pics[2]]}
+        mixed_doc = html.fromstring('<html><head><meta property="og:url" content="https://www.instagram.com/athlete/p/code/"></head><body>'
+                                    '<script type="application/json">' + json.dumps({"media": mixed}) + '</script></body></html>')
+        mixed_post = parse_instagram(person, "code", mixed_doc)
+        self.assertEqual([p["url"] for p in mixed_post["photos"]],
+                         ["https://test.cdninstagram.com/0.jpg", "https://test.cdninstagram.com/2.jpg"])
+
+        video_only = {**media, "carousel_media": [{"media_type": 2}]}
+        video_doc = html.fromstring('<html><head><meta property="og:url" content="https://www.instagram.com/athlete/p/code/"></head><body>'
+                                    '<script type="application/json">' + json.dumps({"media": video_only}) + '</script></body></html>')
+        self.assertIsNone(parse_instagram(person, "code", video_doc))
+
     def test_instagram_diagnostics_distinguish_profile_and_post_without_exposing_urls(self):
         response = requests.Response()
         response.status_code = 429

@@ -8,6 +8,7 @@ from processing.feed_translation import TRANSLATE_SYSTEM, needs_translation, tra
 # v2 is an archived original. v3 means its language was checked before display.
 TRANSLATION_VERSION = 3
 TITLE_VERSION = 4
+LOOKBACK_DAYS = 30
 TITLE_SYSTEM = TRANSLATE_SYSTEM + (
     "这是一位运动博主的个人博客标题。请用中文读者在同一场景里会说的简短口语表达，"
     "按语境把外语名词句转成自然的中文动词句。日语日常叙事中的「事件」往往是出了状况或碰上插曲，"
@@ -25,8 +26,8 @@ def _caption_key(post):
     return post["text_original"], meta["body_format"], meta.get("channel_language") or ""
 
 
-def translate_recent_fitness(table, now):
-    start = now - timedelta(hours=24)
+def translate_recent_fitness(table, now, *, lookback_days=LOOKBACK_DAYS):
+    start = now - timedelta(days=lookback_days)
     recent = []
     while True:
         page = table.select({

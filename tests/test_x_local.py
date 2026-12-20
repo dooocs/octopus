@@ -196,6 +196,33 @@ class LocalInstagramTest(unittest.TestCase):
         )
         self.assertEqual(validated["post_id"], "ABC123")
 
+        mixed = {
+            **media,
+            "carousel_media": [
+                media["carousel_media"][0],
+                {"media_type": 2, "image_versions2": {"candidates": [{"url": "https://scontent.cdninstagram.com/v.jpg"}]}},
+                media["carousel_media"][1],
+            ],
+        }
+        mixed_html = (
+            '<html><head><meta property="og:url" content="https://www.instagram.com/aya_fitness/p/ABC123/"></head>'
+            f'<body><script type="application/json">{json.dumps({"m": mixed})}</script></body></html>'
+        )
+        mixed_post = parse_post_page("aya_fitness", "ABC123", mixed_html)
+        self.assertIsNotNone(mixed_post)
+        assert mixed_post is not None
+        self.assertEqual(
+            [p["url"] for p in mixed_post["photos"]],
+            ["https://scontent.cdninstagram.com/1.jpg", "https://scontent.cdninstagram.com/2.jpg"],
+        )
+
+        video_only = {**media, "media_type": 2}
+        video_html = (
+            '<html><head><meta property="og:url" content="https://www.instagram.com/aya_fitness/p/ABC123/"></head>'
+            f'<body><script type="application/json">{json.dumps({"m": video_only})}</script></body></html>'
+        )
+        self.assertIsNone(parse_post_page("aya_fitness", "ABC123", video_html))
+
 
 if __name__ == "__main__":
     unittest.main()
