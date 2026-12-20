@@ -31,7 +31,7 @@ begin
      where j->>'slug'='fitness_photo_creators';
   assert (ig->'options'->'creators') is not null;
   ig_data := ig || jsonb_build_object('kind','instagram','targets',jsonb_build_array(ig->'accounts'->0),
-    'start_at',now()-interval '14 days','end_at',now(),'items','[]'::jsonb,'complete',true);
+    'start_at',now()-interval '14 days','end_at',now(),'items','[]'::jsonb,'complete',true,'followers_count',123456);
   perform public.octp_x_device(repeat('a',64),ig_data);
   begin
     perform public.octp_x_device(repeat('a',64), ig_data||'{"targets":["na-rin","other"]}'::jsonb);
@@ -44,6 +44,7 @@ set local role service_role;
 do $$ begin
   assert jsonb_array_length(public.octp_x_local_read((select config_id from octp_x.windows where kind='feed' limit 1)))=1;
   assert jsonb_array_length(public.octp_x_local_read((select config_id from octp_x.windows where kind='instagram' limit 1)))=1;
+  assert (select followers_count from public.octp_feed_creators where platform='instagram' and enabled order by creator_key limit 1)=123456;
 end $$;
 reset role;
 update public.octp_feed_creators set enabled=false where platform='x';

@@ -71,10 +71,11 @@ class AgentTest(unittest.TestCase):
             "caption": "Run",
             "photos": [{"url": "https://scontent.cdninstagram.com/1.jpg", "alt": "photo"}],
         }
-        with patch.object(agent, "collect_instagram_local", return_value=[post]):
+        with patch.object(agent, "collect_instagram_local_with_meta", return_value=([post], 441796)):
             result = agent.collect(window, payload)
         self.assertTrue(result["complete"])
         self.assertEqual(len(result["items"]), 1)
+        self.assertEqual(result["followers_count"], 441796)
 
     def test_daily_keyword_lookback_and_filters(self):
         self.cfg.update(scraper="twitter_twscrape", slug="daily", keywords=["language models"],

@@ -19,7 +19,7 @@ import time
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
-from crawler.sources.instagram_local import IG_HANDLE, as_instagram_post, collect_instagram_local
+from crawler.sources.instagram_local import IG_HANDLE, as_instagram_post, collect_instagram_local_with_meta
 from crawler.sources.x_local import CHINA, HANDLE, as_tweet, stamp
 
 HOME = Path.home() / "Library/Application Support/OctopusX"
@@ -154,9 +154,12 @@ def browser(script):
 def collect_instagram(window, payload):
     account = payload["account"]
     start, end = stamp(window["start_at"]), stamp(window["end_at"])
-    items = collect_instagram_local(account, start, end)
+    items, followers = collect_instagram_local_with_meta(account, start, end)
     validated = [as_instagram_post(item, account, start, end) for item in items]
-    return window | {"items": validated, "complete": True}
+    out = window | {"items": validated, "complete": True}
+    if isinstance(followers, int) and not isinstance(followers, bool) and followers >= 0:
+        out["followers_count"] = followers
+    return out
 
 
 def collect(window, queries):

@@ -64,6 +64,10 @@ jobs:
           python -m scripts.global_scrape "${args[@]}" | tee collect.log
           grep -E 'twitter_feed (window|media)' collect.log | head -4 | sed 's/^ */::notice::/' || true
 
+      - name: Refresh creator follower counts (stale > 7d)
+        if: inputs.write_supabase
+        run: python -m scripts.sync_feed_followers --platforms x,naver --stale-days 7 || echo "::warning::Follower sync skipped"
+
       - name: Process the feed (translation)
         env:
           DEEPSEEK_API_KEY: ${{ secrets.DEEPSEEK_API_KEY }}

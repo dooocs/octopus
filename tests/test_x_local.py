@@ -5,7 +5,14 @@ from datetime import datetime, timedelta, timezone
 from unittest.mock import patch
 
 from crawler.core.runner import run_config
-from crawler.sources.instagram_local import SHANGHAI, as_instagram_post, parse_post_page, parse_profile_entries, select_instagram_windows
+from crawler.sources.instagram_local import (
+    SHANGHAI,
+    as_instagram_post,
+    parse_post_page,
+    parse_profile_entries,
+    parse_profile_followers,
+    select_instagram_windows,
+)
 from crawler.sources.x_local import CHINA
 
 NOW = datetime.now(timezone.utc).replace(microsecond=0)
@@ -222,6 +229,26 @@ class LocalInstagramTest(unittest.TestCase):
             f'<body><script type="application/json">{json.dumps({"m": video_only})}</script></body></html>'
         )
         self.assertIsNone(parse_post_page("aya_fitness", "ABC123", video_html))
+
+    def test_instagram_profile_followers_parser_supports_json_and_meta_fallback(self):
+        import json
+        json_html = (
+            '<html><body><script type="application/json">'
+            + json.dumps({"user": {"username": "aya_fitness", "follower_count": 441796}})
+            + "</script></body></html>"
+        )
+        self.assertEqual(parse_profile_followers("aya_fitness", json_html), 441796)
+
+        meta_html = (
+            '<html><head><meta property="og:title" content="Aya (@aya_fitness)">'
+            '<meta property="og:description" content="442K Followers, 397 Following, 4,146 Posts"></head></html>'
+        )
+        self.assertEqual(parse_profile_followers("aya_fitness", meta_html), 442000)
+
+        meta_m = (
+            '<html><head><meta property="og:description" content="1.2M Followers, 10 Following (@chloe_t)"></head></html>'
+        )
+        self.assertEqual(parse_profile_followers("chloe_t", meta_m), 1200000)
 
 
 if __name__ == "__main__":
