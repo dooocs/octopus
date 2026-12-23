@@ -1,4 +1,6 @@
-# Octopus Web Admin
+# Octopus Web Admin (Frozen / Legacy)
+
+> **Status**: Frozen. Operational management for Octopus scraper configs, runs, and observations has been consolidated into [`dooocs/ahaAdmin`](https://github.com/dooocs/ahaAdmin). Do not add new UI features here; keep changes limited to breaking schema compatibility fixes until retired.
 
 React + Vite management UI for Octopus scraper configs.
 

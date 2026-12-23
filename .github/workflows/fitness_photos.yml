@@ -12,6 +12,12 @@ on:
       - 'processing/fitness_translation.py'
       - '.github/workflows/fitness_photos.yml'
   workflow_dispatch:
+    inputs:
+      force:
+        description: 'Force a manual run even while scheduled fitness photo collection is paused.'
+        required: false
+        type: boolean
+        default: false
 
 concurrency:
   group: fitness-photo-collection
@@ -22,6 +28,7 @@ permissions:
 
 jobs:
   collect:
+    if: ${{ vars.FITNESS_PHOTOS_ENABLED == 'true' || inputs.force == true }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     env:
