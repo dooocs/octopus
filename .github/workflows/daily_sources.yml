@@ -10,6 +10,11 @@ on:
         required: false
         type: boolean
         default: true
+      force:
+        description: "Force a manual run even while scheduled daily source collection is paused."
+        required: false
+        type: boolean
+        default: false
 
 concurrency:
   group: daily-sources
@@ -17,6 +22,7 @@ concurrency:
 
 jobs:
   collect:
+    if: ${{ vars.DAILY_SOURCES_ENABLED == 'true' || inputs.force == true }}
     runs-on: ubuntu-latest
     timeout-minutes: 160
     env:
