@@ -20,6 +20,11 @@ on:
         required: false
         type: boolean
         default: false
+      force:
+        description: "Force a manual run even while scheduled feed collection is paused."
+        required: false
+        type: boolean
+        default: false
 
 concurrency:
   group: feed-pipeline
@@ -27,6 +32,7 @@ concurrency:
 
 jobs:
   collect:
+    if: ${{ vars.FEED_COLLECT_ENABLED == 'true' || inputs.force == true }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     env:
