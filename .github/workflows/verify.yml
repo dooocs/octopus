@@ -38,24 +38,6 @@ jobs:
       - name: Test local X browser decisions (offline)
         run: node --test tests/x_latest.test.mjs
 
-      - name: Check whether frozen legacy web UI changed
-        id: web_changed
-        run: |
-          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
-            echo "run=true" >> "$GITHUB_OUTPUT"
-          elif git diff --name-only "${{ github.event.before || 'HEAD~1' }}" HEAD 2>/dev/null | grep -Eq '^(web/|\.github/workflows/verify\.yml$)'; then
-            echo "run=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "run=false" >> "$GITHUB_OUTPUT"
-          fi
-
-      - name: Install and build frozen legacy web admin (only when touched)
-        if: steps.web_changed.outputs.run == 'true'
-        working-directory: web
-        run: |
-          npm ci
-          npm run build
-
   raw_storage:
     runs-on: ubuntu-latest
     services:

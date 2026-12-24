@@ -10,5 +10,3 @@ dist/
 build/
 outputs/
 node_modules/
-web/dist/
-web/.env.local

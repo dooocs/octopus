@@ -19,9 +19,8 @@ explicitly says otherwise.
 - `scripts/global_scrape.py`: thin CLI wrapper for the managed runtime.
 - `supabase/migrations/`: Supabase observation storage and access policies.
 - `sql/`: existing Octopus admin tables and historical schemas.
-- `web/`: React + Vite admin UI for scraper config and run management.
 - `tests/`: Python unit tests for models, DAO mapping, scripts, and Supabase
-  helpers.
+  helpers. (Admin UI management lives solely in `dooocs/ahaAdmin`.)
 
 ## Core Contracts
 
@@ -68,32 +67,13 @@ python -m compileall crawler infra processing scripts tests
 python -m unittest discover tests
 ```
 
-## Web Commands
-
-The admin UI is under `web/`.
-
-```bash
-cd web
-npm install
-npm run dev
-```
-
-Build/type-check verification:
-
-```bash
-cd web
-npm run build
-```
-
 ## Environment And Secrets
 
-- Use `.env.example` and `web/.env.example` as templates.
+- Use `.env.example` as the environment template.
 - Never commit real API keys, Supabase service-role keys, RDS credentials,
   provider tokens, OSS credentials, or OAuth secrets.
 - Backend and Actions code may use `SUPABASE_SERVICE_ROLE_KEY`. Only the
   historical importer uses a read-only legacy database account.
-- Frontend code under `web/` must only use publishable Supabase values. Never
-  expose service-role or secret keys through Vite environment variables.
 - Optional provider secrets include `GH_MODELS_TOKEN`, `DEEPSEEK_API_KEY`,
   `OSS_ACCESS_KEY_ID`, `OSS_ACCESS_KEY_SECRET`, and `PRODUCTHUNT_TOKEN`.
 
@@ -103,12 +83,11 @@ npm run build
   `snapshot_date` should not create duplicate logical items.
 - Preserve the adapter registry pattern in `crawler/core/registry.py` when adding or
   renaming source adapters.
-- Keep SQL migrations, Python models, DAO mappings, Supabase helpers, and web
-  TypeScript types aligned when changing table or payload shapes.
+- Keep SQL migrations, Python models, DAO mappings, and Supabase helpers
+  aligned when changing table or payload shapes (and re-export scraper specs
+  via `scripts/export_scraper_specs.py` if `dooocs/ahaAdmin` consumes them).
 - Prefer narrow, source-specific tests for scraper changes and broader model or
   DAO tests when changing shared output contracts.
-- Match the admin UI's operational style: compact controls, clear status, and
-  direct table-management workflows.
 
 ## Git Workflow
 
