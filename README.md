@@ -4,6 +4,7 @@ Octopus writes normalized source observations directly to the consolidated Aliyu
 
 > **2026 Operational Status**
 > - **Active Scheduled Ingestion**: `deal_sources.yml` (`07:17` Beijing time via Cloudflare Scheduler) continuously collects 46+ official & community deal/benefit feeds for `ahaIndexSync`.
+> - **Product Shutdown Ingestion**: `shutdown_sources.yml` independently collects 12 product/service/game shutdown registries & feeds (`shutdowns_*`, `docs/shutdown-sources.md`), ready for manual runs and optional Cloudflare Scheduler D1 activation (`shutdowns` gate).
 > - **Paused Non-Core Collectors**: `daily_sources.yml`, `feed_collect.yml`, and `fitness_photos.yml` are paused by default unless `vars.*_ENABLED == 'true'` or manually dispatched with `force=true`.
 > - **Unified Operations Console**: Operational config and run management live in [`dooocs/ahaAdmin`](https://github.com/dooocs/ahaAdmin); `web/` is frozen for legacy compatibility only.
 

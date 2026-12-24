@@ -141,3 +141,5 @@ jobs:
           psql -v ON_ERROR_STOP=1 -f supabase/migrations/20261220100000_schedule_window_ttl.sql
           psql -v ON_ERROR_STOP=1 -f supabase/migrations/20261220140000_feed_creator_followers.sql
           psql -v ON_ERROR_STOP=1 -f tests/sql/x_local.sql
+          psql -v ON_ERROR_STOP=1 -f supabase/migrations/20261224120000_shutdown_sources.sql
+          psql -v ON_ERROR_STOP=1 -c "select count(*) from public.octp_scraper_configs where scraper='shutdowns' and sub_source_type like 'shutdowns_%';" | grep -q '12'

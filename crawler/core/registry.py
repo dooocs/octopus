@@ -17,6 +17,12 @@ def register_adapter(cls: type[SourceAdapter]) -> type[SourceAdapter]:
 
 
 def get_adapter(scraper: str) -> type[SourceAdapter] | None:
+    if scraper in _ADAPTERS:
+        return _ADAPTERS[scraper]
+    if scraper == "shutdowns":
+        import crawler.sources.shutdowns.adapter  # noqa: F401
+
+        return _ADAPTERS.get(scraper)
     _load_all()
     return _ADAPTERS.get(scraper)
 
@@ -57,6 +63,7 @@ def _load_all() -> None:
     import crawler.sources.reddit  # noqa: F401
     import crawler.sources.rss  # noqa: F401
     import crawler.sources.show_hn  # noqa: F401
+    import crawler.sources.shutdowns.adapter  # noqa: F401
     import crawler.sources.trustmrr  # noqa: F401
     import crawler.sources.twitter  # noqa: F401
     import crawler.sources.twitter_feed  # noqa: F401

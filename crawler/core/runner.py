@@ -62,7 +62,7 @@ def run_config(
         }
         items.append(item)
 
-    if items and not is_deal and config_row.get("article_context"):
+    if items and not is_deal and config.scraper != "shutdowns" and config_row.get("article_context"):
         from concurrent.futures import ThreadPoolExecutor
         from functools import partial
         from crawler.sources.article_context import collect_article_context
