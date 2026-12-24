@@ -1,9 +1,11 @@
-# Octopus
+# Octopus — Raw Observation & Ingestion Layer
 
-Octopus writes collected content directly to the consolidated Supabase project.
-`octp_raw_item_observations` stores each URL's text, metadata and context per
-business date and channel. Consumers can read dated observations or the latest
-matching version of each URL through `octp_read_observations`.
+Octopus writes normalized source observations directly to the consolidated Aliyun Supabase project (`spb-bp1i9c0v2h0d8a82`). `octp_raw_item_observations` stores each URL's primary `content`, structured `context_content`, and metadata per business date and channel. Downstream consumers (`dooocs/ahaIndexSync`) read observations through `octp_read_observations`.
+
+> **2026 Operational Status**
+> - **Active Scheduled Ingestion**: `deal_sources.yml` (`07:17` Beijing time via Cloudflare Scheduler) continuously collects 46+ official & community deal/benefit feeds for `ahaIndexSync`.
+> - **Paused Non-Core Collectors**: `daily_sources.yml`, `feed_collect.yml`, and `fitness_photos.yml` are paused by default unless `vars.*_ENABLED == 'true'` or manually dispatched with `force=true`.
+> - **Unified Operations Console**: Operational config and run management live in [`dooocs/ahaAdmin`](https://github.com/dooocs/ahaAdmin); `web/` is frozen for legacy compatibility only.
 
 The original MySQL schema design is archived here:
 
