@@ -96,42 +96,13 @@ Set `SUPABASE_URL` and `SUPABASE_SERVICE_ROLE_KEY` in the server environment usi
 python -m scripts.global_scrape --continue-on-error --write-supabase
 ```
 
-## Web Admin
+## Admin Console
 
-The React admin site lives in [`web/`](web/). It is a Vite app intended to be
-deployed to Vercel with `web` as the project root directory.
-
-It uses Supabase Auth with GitHub OAuth, matching the existing `ahaAdmin`
-pattern. Configure the same consolidated Supabase project as the collector in
-`VITE_AHA_ALIYUN_SUPABASE_URL`, its publishable key in
-`VITE_AHA_ALIYUN_SUPABASE_PUBLISHABLE_KEY`, and the authorized administrator's
-UUID in `VITE_AHA_ALIYUN_OCTOPUS_USER_ID`. See [web/.env.example](web/.env.example).
-
-Supabase does not need a separate install step for this web app. Make sure the
-GitHub Auth provider is enabled, the Auth redirect URL allow list includes the
-Vercel domain and `http://localhost:5173`, and the Octopus admin tables
-`octp_item_types`, `octp_scraper_configs`, and `octp_scraper_logs` remain
-exposed with RLS policies that restrict reads/writes to the single allowed user.
-
-Local development:
-
-```bash
-cd web
-npm install
-npm run dev
-```
-
-Build verification:
-
-```bash
-cd web
-npm run build
-```
-
-The first screen groups all scraper configs by `item_type` on the left and shows
-the selected rows from `octp_scraper_configs` on the right. Creating or editing
-rows writes to the Supabase `octp_scraper_configs` table. Managed all-source runs
-use the trusted GitHub Action described below.
+The standalone `web/` admin app has been retired. Scraper configurations
+(`octp_scraper_configs`), pipeline controls, and execution logs are managed
+exclusively through the unified `dooocs/ahaAdmin` console. When adapter
+`ChannelSpec` definitions change, export updated specs with
+`python -m scripts.export_scraper_specs`.
 
 ## Global Scrape Action
 
