@@ -18,14 +18,18 @@ class AgentTest(unittest.TestCase):
                     "accounts": ["Al", "Bob"], "keywords": [], "options": {}, "filters": {},
                     "scraper": "twitter_feed", "cursor_at": (self.now - timedelta(hours=5)).isoformat()}
 
-    def test_three_daily_slots_and_morning_bundle(self):
+    def test_four_daily_slots_wake_catchup_and_morning_bundle(self):
         self.assertEqual(agent.schedule_at(self.now), "morning")
+        self.assertEqual(agent.schedule_at(self.now.replace(hour=1, minute=0)), "feed")   # 09:00 CST
         self.assertEqual(agent.schedule_at(self.now.replace(hour=4, minute=0)), "feed")   # 12:00 CST
         self.assertEqual(agent.schedule_at(self.now.replace(hour=13, minute=5)), "feed")  # 21:05 CST
         self.assertIsNone(agent.schedule_at(self.now.replace(hour=16, minute=10)))        # 00:10 CST
         self.assertIsNone(agent.schedule_at(self.now.replace(hour=0, minute=0)))          # 08:00 CST
         intervals = definition("python3", 60)["StartCalendarInterval"]
-        self.assertEqual(intervals, [{"Hour": 5, "Minute": 0}, {"Hour": 12, "Minute": 0}, {"Hour": 21, "Minute": 0}])
+        self.assertEqual(
+            intervals,
+            [{"Hour": 5, "Minute": 0}, {"Hour": 9, "Minute": 0}, {"Hour": 12, "Minute": 0}, {"Hour": 21, "Minute": 0}],
+        )
         (window, queries), = agent.make_plan([self.cfg], self.now, "feed", 60)
         self.assertLess(agent.stamp(window["start_at"]), self.now - timedelta(hours=5, minutes=5))
         self.assertIn("from:Al to:Al", queries[1])
@@ -33,10 +37,18 @@ class AgentTest(unittest.TestCase):
 
         db = sqlite3.connect(":memory:")
         self.addCleanup(db.close)
+        # Wake-from-sleep at 10:15 CST (02:15 UTC) after missing 05:00 & 09:00 runs morning catch-up once.
+        wake_1015 = datetime(2026, 12, 17, 2, 15, tzinfo=timezone.utc)
+        self.assertEqual(agent.resolve_schedule(db, wake_1015), "morning")
         seen_phases = []
-        with patch.object(agent, "run_phase", side_effect=lambda *args, **kwargs: seen_phases.append(args[3])):
-            agent.run(db, {}, self.now, "morning", 60, dry_run=True)
+        with patch.object(agent, "flush"), patch.object(agent, "PHASE_PAUSE_SECONDS", 0), patch.object(
+            agent, "run_phase", side_effect=lambda *args, **kwargs: seen_phases.append(args[3])
+        ):
+            agent.run(db, {}, wake_1015, "morning", 60, dry_run=False)
         self.assertEqual(seen_phases, ["instagram", "feed", "daily"])
+        # Subsequent non-slot wake at 10:40 CST skips duplicate run, while 12:00 CST runs feed.
+        self.assertIsNone(agent.resolve_schedule(db, datetime(2026, 12, 17, 2, 40, tzinfo=timezone.utc)))
+        self.assertEqual(agent.resolve_schedule(db, datetime(2026, 12, 17, 4, 5, tzinfo=timezone.utc)), "feed")
 
     def test_instagram_plan_and_collection(self):
         ig_cfg = {

@@ -25,6 +25,7 @@ ROOT = Path(__file__).resolve().parents[1]
 def definition(python, limit):
     intervals = [
         {"Hour": 5, "Minute": 0},
+        {"Hour": 9, "Minute": 0},
         {"Hour": 12, "Minute": 0},
         {"Hour": 21, "Minute": 0},
     ]

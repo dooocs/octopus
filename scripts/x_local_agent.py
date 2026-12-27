@@ -258,6 +258,7 @@ def run_phase(db, device, now, phase, limit, dry_run=False):
 
 def run(db, device, now, schedule, limit, dry_run=False):
     db.execute("create table if not exists pending(id text primary key,payload text,expires real)")
+    db.execute("create table if not exists state(key text primary key,value text)")
     if not dry_run:
         flush(db, device, now)
     if schedule == "morning":
@@ -267,6 +268,12 @@ def run(db, device, now, schedule, limit, dry_run=False):
                 time.sleep(PHASE_PAUSE_SECONDS)
             phase_now = now if dry_run else datetime.now(timezone.utc)
             run_phase(db, device, phase_now, phase, limit, dry_run=dry_run)
+        if not dry_run:
+            db.execute(
+                "insert or replace into state values('last_morning_date',?)",
+                (now.astimezone(CHINA).date().isoformat(),),
+            )
+            db.commit()
         return
     run_phase(db, device, now, schedule, limit, dry_run=dry_run)
 
@@ -275,9 +282,23 @@ def schedule_at(now):
     local = now.astimezone(CHINA)
     if local.hour == 5 and local.minute < 30:
         return "morning"
-    if local.hour in (12, 21) and local.minute < 30:
+    if local.hour in (9, 12, 21) and local.minute < 30:
         return "feed"
     return None
+
+
+def resolve_schedule(db, now):
+    db.execute("create table if not exists state(key text primary key,value text)")
+    local = now.astimezone(CHINA)
+    today = local.date().isoformat()
+    row = db.execute("select value from state where key='last_morning_date'").fetchone()
+    morning_done = row is not None and row[0] == today
+    slot = schedule_at(now)
+    if slot == "morning":
+        return "morning"
+    if not morning_done and local.hour >= 5:
+        return "morning"
+    return slot
 
 
 def main():
@@ -287,17 +308,19 @@ def main():
     parser.add_argument("--limit", type=int, default=60, choices=range(1, 101), metavar="1..100")
     args = parser.parse_args()
     os.umask(0o077)
-    now = datetime.now(timezone.utc)
-    schedule = args.schedule or schedule_at(now)
-    if not schedule or ((HOME / "paused").exists() and not args.dry_run):
+    if (HOME / "paused").exists() and not args.dry_run:
         return
+    now = datetime.now(timezone.utc)
     with (HOME / "agent.lock").open("a") as lock:
         try:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
             return
-        device = json.loads((HOME / "device.json").read_text())
         with sqlite3.connect(HOME / "queue.db") as db:
+            schedule = args.schedule or resolve_schedule(db, now)
+            if not schedule:
+                return
+            device = json.loads((HOME / "device.json").read_text())
             run(db, device, now, schedule, args.limit, args.dry_run)
 
 
