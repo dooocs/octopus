@@ -26,6 +26,7 @@ dependencies = [
 legacy-import = ["PyMySQL>=1.1.0"]
 
 [project.scripts]
+octopus-collect-shutdowns = "scripts.collect_shutdowns:main"
 octopus-export-scraper-specs = "scripts.export_scraper_specs:main"
 octopus-global-scrape = "scripts.global_scrape:main"
 octopus-migrate-scraper-configs-v1 = "scripts.migrate_scraper_configs_v1:main"
